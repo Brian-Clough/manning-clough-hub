@@ -37,6 +37,10 @@ state = {
     "announcements": load_section("announcements", HOUSEHOLD_ID),
     "schedules": load_section("schedules", HOUSEHOLD_ID),
     "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
+    "schedules": load_section("schedules", HOUSEHOLD_ID),
+    "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
+    "calendar_events": load_section("calendar_events", HOUSEHOLD_ID),
+    "meals": load_section("meals", HOUSEHOLD_ID),
     "meals": load_section("meals", HOUSEHOLD_ID),
     "groceries": load_section("groceries", HOUSEHOLD_ID),
     "todos": load_section("todos", HOUSEHOLD_ID),
@@ -57,7 +61,7 @@ def refresh_calendar() -> None:
 
 def get_todays_events() -> list[dict]:
     today = datetime.now(ZoneInfo(LOCAL_TZ)).date()
-    return [ev for ev in state["events"] if ev["start"].date() == today]
+    return [ev for ev in get_merged_events(days_ahead=7) if ev["start"].date() == today]
 
 
 def format_event_time(ev: dict) -> str:
@@ -231,6 +235,76 @@ def add_packing_item(name: str, input_el) -> None:
     state["packing_lists"].setdefault(name, []).append({"label": label, "checked": False})
     input_el.value = ""
     persist("packing_lists")
+    render_main.refresh()
+
+# --- Calendar syncing helpers ---
+def _native_event_to_display(ev: dict) -> dict | None:
+    tz = ZoneInfo(LOCAL_TZ)
+    try:
+        y, m, d = [int(part) for part in ev["date"].split("-")]
+        if ev.get("all_day") or not ev.get("time"):
+            start_dt = datetime(y, m, d, 0, 0, tzinfo=tz)
+            all_day = True
+        else:
+            hh, mm = [int(part) for part in ev["time"].split(":")[:2]]
+            start_dt = datetime(y, m, d, hh, mm, tzinfo=tz)
+            all_day = False
+    except (KeyError, ValueError):
+        return None
+
+    return {
+        "id": ev.get("id"),
+        "title": ev["title"],
+        "owner": ev.get("owner") or "Household",
+        "start": start_dt,
+        "all_day": all_day,
+        "source": "app",
+    }
+
+
+def get_merged_events(days_ahead: int = 7) -> list[dict]:
+    tz = ZoneInfo(LOCAL_TZ)
+    now_date = datetime.now(tz).date()
+    end_date = now_date.fromordinal(now_date.toordinal() + days_ahead)
+
+    combined = list(state["events"])
+    for raw in state["calendar_events"]:
+        norm = _native_event_to_display(raw)
+        if not norm:
+            continue
+        ev_date = norm["start"].date()
+        if now_date <= ev_date <= end_date:
+            combined.append(norm)
+
+    combined.sort(key=lambda e: (e["start"].date(), 0 if e["all_day"] else 1, e["start"]))
+    return combined
+
+def add_native_event(title_el, date_el, time_el, all_day_val: bool, owner_val: str) -> None:
+    title = (title_el.value or "").strip()
+    date_str = (date_el.value or "").strip()
+    time_str = "" if all_day_val else (time_el.value or "").strip()
+    if not title or not date_str:
+        return
+
+    next_num = len(state["calendar_events"]) + 1
+    new_ev = {
+        "id": f"app_{next_num}_{int(datetime.now().timestamp())}",
+        "title": title,
+        "date": date_str,
+        "time": time_str,
+        "all_day": bool(all_day_val or not time_str),
+        "owner": owner_val or "Household",
+        "source": "app",
+    }
+    state["calendar_events"].append(new_ev)
+    title_el.value = ""
+    persist("calendar_events")
+    render_main.refresh()
+
+
+def delete_native_event(event_id: str) -> None:
+    state["calendar_events"] = [e for e in state["calendar_events"] if e.get("id") != event_id]
+    persist("calendar_events")
     render_main.refresh()
 
 
@@ -494,17 +568,49 @@ def render_main() -> None:
         elif tab == "items":
             render_items_view()
         elif tab == "calendar":
+            today_iso = datetime.now(ZoneInfo(LOCAL_TZ)).date().isoformat()
+            owner_options = ["Household"] + [m["name"] for m in state["members"]]
+            merged = get_merged_events(days_ahead=7)
+
             with ui.card().classes("w-full p-5 border border-slate-200"):
                 with ui.row().classes("w-full items-center justify-between mb-3"):
                     ui.label("Shared Family Calendar (Next 7 Days)").classes("text-xl font-bold")
                     ui.button("Sync Now", on_click=refresh_calendar).props("flat dense")
-                for ev in state["events"][:20]:
+
+                # Add native in-app event form
+                with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-5 gap-2 mb-4 p-3 bg-slate-50 rounded border border-slate-200"):
+                    ev_title = ui.input(placeholder="New event title...").classes("sm:col-span-2 bg-white")
+                    ev_date = ui.input(value=today_iso).props("type=date").classes("bg-white")
+                    ev_time = ui.input().props("type=time").classes("bg-white")
+                    ev_owner = ui.select(owner_options, value="Household").classes("bg-white")
+
+                with ui.row().classes("w-full items-center justify-between mb-4"):
+                    ev_all_day = ui.checkbox("All day", value=False)
+                    ui.button(
+                        "Add Event",
+                        on_click=lambda: add_native_event(
+                            ev_title, ev_date, ev_time, ev_all_day.value, ev_owner.value
+                        ),
+                    )
+
+                # Combined list of external + native app events
+                if not merged:
+                    ui.label("No events in the next 7 days.").classes("text-sm text-slate-500 py-2")
+                for ev in merged[:25]:
+                    when_str = (
+                        ev["start"].strftime("%a %b %d · All day")
+                        if ev["all_day"]
+                        else ev["start"].strftime("%a %b %d · %I:%M %p").lstrip("0")
+                    )
                     with ui.row().classes("w-full items-center justify-between py-2 border-b border-slate-100"):
                         ui.label(f"[{ev['owner']}] {ev['title']}").classes("text-sm font-medium")
-                        ui.label(ev["start"].strftime("%a %b %d · %I:%M %p").lstrip("0")).classes(
-                            "text-xs text-slate-500"
-                        )
-
+                        with ui.row().classes("items-center gap-2"):
+                            ui.label(when_str).classes("text-xs text-slate-500")
+                            if ev.get("source") == "app" and ev.get("id"):
+                                ui.button(
+                                    "✕",
+                                    on_click=lambda _, eid=ev["id"]: delete_native_event(eid),
+                                ).props("flat dense color=grey")
 
 with ui.footer().classes("bg-white border-t border-slate-200 px-4 py-2"):
     with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
