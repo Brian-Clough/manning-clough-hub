@@ -37,12 +37,11 @@ state = {
     "announcements": load_section("announcements", HOUSEHOLD_ID),
     "schedules": load_section("schedules", HOUSEHOLD_ID),
     "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
-    "schedules": load_section("schedules", HOUSEHOLD_ID),
-    "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
     "calendar_events": load_section("calendar_events", HOUSEHOLD_ID),
     "meals": load_section("meals", HOUSEHOLD_ID),
-    "meals": load_section("meals", HOUSEHOLD_ID),
+    "weekly_meals": load_section("weekly_meals", HOUSEHOLD_ID),
     "groceries": load_section("groceries", HOUSEHOLD_ID),
+    "on_hand": load_section("on_hand", HOUSEHOLD_ID),
     "todos": load_section("todos", HOUSEHOLD_ID),
     "packing_lists": load_section("packing_lists", HOUSEHOLD_ID),
 }
@@ -149,40 +148,224 @@ def reset_active_schedule() -> None:
 
 
 # --- Meals & Groceries ---
-def add_meal_ingredients(meal: dict) -> None:
-    existing = {g["item"].lower() for g in state["groceries"]}
-    added = 0
-    for ing in meal["ingredients"]:
-        if ing.lower() not in existing:
-            state["groceries"].append({"item": ing, "aisle": "Meal Card", "checked": False})
-            existing.add(ing.lower())
-            added += 1
-    persist("groceries")
-    ui.notify(f"Added {added} item(s) from {meal['name']}")
+QUICK_SIDES = ["Broccoli", "Snap Peas", "Rice", "Salad Greens", "Garlic Bread"]
+
+
+def _format_grocery_label(entry: dict) -> str:
+    sources = entry.get("sources") or []
+    count_suffix = f" ({len(sources)})" if len(sources) > 1 else ""
+    aisle = entry.get("aisle") or "Basics"
+    return f"{entry['item']}{count_suffix} · {aisle}"
+
+
+def _find_on_hand_match(ingredient_name: str) -> dict | None:
+    needle = ingredient_name.strip().lower()
+    if not needle:
+        return None
+    for item in state["on_hand"]:
+        hay = (item.get("item") or "").strip().lower()
+        if hay and (needle == hay or needle in hay or hay in needle):
+            return item
+    return None
+
+
+def add_on_hand_item(
+    item_name: str,
+    location: str = "Fridge",
+    note: str = "",
+    use_soon: bool = False,
+) -> None:
+    clean = (item_name or "").strip()
+    if not clean:
+        return
+    existing = next(
+        (x for x in state["on_hand"] if (x.get("item") or "").strip().lower() == clean.lower()),
+        None,
+    )
+    if existing:
+        existing["location"] = location or existing.get("location") or "Fridge"
+        if note.strip():
+            existing["note"] = note.strip()
+        if use_soon:
+            existing["use_soon"] = True
+    else:
+        next_id = max([x.get("id", 0) for x in state["on_hand"]], default=0) + 1
+        state["on_hand"].append(
+            {
+                "id": next_id,
+                "item": clean,
+                "location": location or "Fridge",
+                "note": (note or "").strip(),
+                "use_soon": bool(use_soon),
+            }
+        )
+    persist("on_hand")
+
+
+def add_on_hand_from_ui(name_el, loc_el, note_el, soon_val: bool) -> None:
+    name = (name_el.value or "").strip()
+    if not name:
+        return
+    add_on_hand_item(name, loc_el.value or "Fridge", note_el.value or "", soon_val)
+    name_el.value = ""
+    note_el.value = ""
     render_main.refresh()
 
 
-def add_meal_card(name_el, ingredients_el) -> None:
+def toggle_on_hand_use_soon(entry: dict) -> None:
+    entry["use_soon"] = not bool(entry.get("use_soon"))
+    persist("on_hand")
+    render_main.refresh()
+
+
+def remove_on_hand_item(item_id: int) -> None:
+    state["on_hand"] = [x for x in state["on_hand"] if x.get("id") != item_id]
+    persist("on_hand")
+    render_main.refresh()
+
+
+def clear_all_on_hand() -> None:
+    state["on_hand"] = []
+    persist("on_hand")
+    render_main.refresh()
+
+
+def add_meal_ingredients(meal: dict) -> None:
+    meal_name = meal["name"]
+    added_new = 0
+    bumped_existing = 0
+    nudges: list[str] = []
+
+    for ing in meal["ingredients"]:
+        clean_ing = ing.strip()
+        if not clean_ing:
+            continue
+
+        matched_on_hand = _find_on_hand_match(clean_ing)
+        if matched_on_hand:
+            loc = matched_on_hand.get("location") or "On Hand"
+            nudges.append(f"{clean_ing} ({loc})")
+
+        existing = next(
+            (g for g in state["groceries"] if g["item"].strip().lower() == clean_ing.lower()),
+            None,
+        )
+        if existing:
+            sources = existing.setdefault("sources", [])
+            if meal_name not in sources:
+                sources.append(meal_name)
+                bumped_existing += 1
+        else:
+            state["groceries"].append(
+                {
+                    "item": clean_ing,
+                    "aisle": "Meal Card",
+                    "checked": False,
+                    "sources": [meal_name],
+                }
+            )
+            added_new += 1
+
+    persist("groceries")
+    msg = f"{meal_name}: +{added_new} new, {bumped_existing} updated count"
+    if nudges:
+        msg += f" · Check first: {', '.join(nudges)}"
+    ui.notify(msg)
+    render_main.refresh()
+
+
+def add_meal_card(name_el, ingredients_el, ref_el=None) -> None:
     name = (name_el.value or "").strip()
     raw_ings = (ingredients_el.value or "").strip()
+    recipe_ref = (ref_el.value or "").strip() if ref_el is not None else ""
     if not name or not raw_ings:
         return
     ingredients = [x.strip() for x in raw_ings.split(",") if x.strip()]
     if not ingredients:
         return
-    state["meals"].append({"name": name, "ingredients": ingredients})
+    state["meals"].append(
+        {"name": name, "ingredients": ingredients, "recipe_ref": recipe_ref}
+    )
     name_el.value = ""
     ingredients_el.value = ""
+    if ref_el is not None:
+        ref_el.value = ""
     persist("meals")
     render_main.refresh()
 
 
-def add_grocery_item(input_el) -> None:
+def toggle_weekly_meal(meal_name: str) -> None:
+    if meal_name in state["weekly_meals"]:
+        state["weekly_meals"].remove(meal_name)
+        updated_groceries = []
+        groceries_changed = False
+        for entry in state["groceries"]:
+            sources = list(entry.get("sources") or [])
+            if meal_name in sources:
+                groceries_changed = True
+                sources.remove(meal_name)
+                if not sources and entry.get("aisle") == "Meal Card":
+                    continue
+                entry["sources"] = sources
+            updated_groceries.append(entry)
+        if groceries_changed:
+            state["groceries"] = updated_groceries
+            persist("groceries")
+    else:
+        state["weekly_meals"].append(meal_name)
+    persist("weekly_meals")
+    render_main.refresh()
+
+
+def clear_weekly_meals(move_to_check: bool = False) -> None:
+    if move_to_check and state["weekly_meals"]:
+        meal_lookup = {m["name"]: m for m in state["meals"]}
+        for m_name in state["weekly_meals"]:
+            m_obj = meal_lookup.get(m_name)
+            if not m_obj:
+                continue
+            for ing in m_obj.get("ingredients", []):
+                add_on_hand_item(
+                    ing,
+                    location="Fridge",
+                    note=f"From {m_name} last week — check if still around",
+                    use_soon=False,
+                )
+    state["weekly_meals"] = []
+    persist("weekly_meals")
+    render_main.refresh()
+
+
+def add_grocery_item(input_el, aisle: str = "Basics") -> None:
     name = (input_el.value or "").strip()
     if not name:
         return
-    state["groceries"].append({"item": name, "aisle": "Basics", "checked": False})
+    existing = next(
+        (g for g in state["groceries"] if g["item"].strip().lower() == name.lower()),
+        None,
+    )
+    if existing:
+        existing["checked"] = False
+    else:
+        state["groceries"].append(
+            {"item": name, "aisle": aisle, "checked": False, "sources": []}
+        )
     input_el.value = ""
+    persist("groceries")
+    render_main.refresh()
+
+
+def add_quick_side(side_name: str) -> None:
+    existing = next(
+        (g for g in state["groceries"] if g["item"].strip().lower() == side_name.lower()),
+        None,
+    )
+    if existing:
+        existing["checked"] = False
+    else:
+        state["groceries"].append(
+            {"item": side_name, "aisle": "Sides / Veggies", "checked": False, "sources": []}
+        )
     persist("groceries")
     render_main.refresh()
 
@@ -192,8 +375,24 @@ def toggle_grocery_item(entry: dict, checked: bool) -> None:
     persist("groceries")
 
 
-def clear_checked_groceries() -> None:
+def clear_checked_groceries(move_to_check: bool = False) -> None:
+    if move_to_check:
+        for g in state["groceries"]:
+            if g.get("checked"):
+                srcs = g.get("sources") or []
+                note_txt = (
+                    f"Bought for {', '.join(srcs)} — check if still around"
+                    if srcs
+                    else "From last grocery list — check if still around"
+                )
+                add_on_hand_item(g["item"], location="Fridge", note=note_txt, use_soon=False)
     state["groceries"] = [g for g in state["groceries"] if not g["checked"]]
+    persist("groceries")
+    render_main.refresh()
+
+
+def clear_all_groceries() -> None:
+    state["groceries"] = []
     persist("groceries")
     render_main.refresh()
 
@@ -210,6 +409,7 @@ def add_todo_item(text_el, note_el) -> None:
     note_el.value = ""
     persist("todos")
     render_main.refresh()
+
 
 def toggle_todo_item(todo: dict, checked: bool) -> None:
     todo["done"] = checked
@@ -236,6 +436,7 @@ def add_packing_item(name: str, input_el) -> None:
     input_el.value = ""
     persist("packing_lists")
     render_main.refresh()
+
 
 # --- Calendar syncing helpers ---
 def _native_event_to_display(ev: dict) -> dict | None:
@@ -278,6 +479,7 @@ def get_merged_events(days_ahead: int = 7) -> list[dict]:
 
     combined.sort(key=lambda e: (e["start"].date(), 0 if e["all_day"] else 1, e["start"]))
     return combined
+
 
 def add_native_event(title_el, date_el, time_el, all_day_val: bool, owner_val: str) -> None:
     title = (title_el.value or "").strip()
@@ -395,6 +597,30 @@ def render_announcement_board() -> None:
                     with ui.row().classes("w-full items-center justify-between py-2 border-b border-slate-200"):
                         ui.label(ev["title"]).classes("text-base text-slate-800")
                         ui.label(format_event_time(ev)).classes("text-sm text-slate-500")
+
+            if state["weekly_meals"]:
+                with ui.card().classes("w-full p-3 bg-amber-50/70 border border-amber-200 mt-3"):
+                    with ui.row().classes("w-full items-center justify-between"):
+                        ui.label("🍽️ Meals in Rotation This Week").classes(
+                            "text-xs font-bold uppercase tracking-wide text-amber-800"
+                        )
+                        ui.button(
+                            "Edit",
+                            on_click=lambda: (
+                                state.update({"active_tab": "items", "items_subtab": "meals"}),
+                                render_main.refresh(),
+                            ),
+                        ).props("flat dense size=sm")
+                    ui.label(" · ".join(state["weekly_meals"])).classes("text-sm font-medium text-slate-800 mt-1")
+
+            soon_items = [x for x in state["on_hand"] if x.get("use_soon")]
+            if soon_items:
+                soon_labels = [f"{x['item']} ({x.get('location', 'Fridge')})" for x in soon_items]
+                with ui.card().classes("w-full p-3 bg-rose-50/70 border border-rose-200 mt-2"):
+                    ui.label("🥗 Good to Use Soon").classes(
+                        "text-xs font-bold uppercase tracking-wide text-rose-800"
+                    )
+                    ui.label(" · ".join(soon_labels)).classes("text-sm text-slate-800 mt-1")
         else:
             with ui.row().classes("w-full items-center gap-2 mb-3"):
                 note_in = ui.input(placeholder="Leave a note for the family...").classes("flex-grow bg-white")
@@ -478,35 +704,183 @@ def render_items_view() -> None:
                 ).props("unelevated" if sub == key else "outline")
 
         if sub == "meals":
-            ui.label("Tap a meal card to add its ingredients to groceries:").classes("text-sm text-slate-600 mb-2")
-            with ui.row().classes("gap-2 flex-wrap mb-4"):
-                for meal in state["meals"]:
-                    ui.button(
-                        meal["name"],
-                        on_click=lambda _, m=meal: add_meal_ingredients(m),
-                    ).props("outline")
+            # 1. Active weekly meal rotation strip
+            with ui.card().classes("w-full p-4 bg-amber-50/70 border border-amber-200 mb-4"):
+                with ui.row().classes("w-full items-center justify-between mb-2 flex-wrap gap-2"):
+                    ui.label("In Rotation This Week").classes("text-base font-bold text-slate-800")
+                    if state["weekly_meals"]:
+                        with ui.row().classes("gap-1"):
+                            ui.button(
+                                "Clear & Check Leftovers",
+                                on_click=lambda: clear_weekly_meals(move_to_check=True),
+                            ).props("flat dense size=sm")
+                            ui.button(
+                                "Clear Week",
+                                on_click=lambda: clear_weekly_meals(move_to_check=False),
+                            ).props("flat dense size=sm")
 
-            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-5"):
+                if not state["weekly_meals"]:
+                    ui.label("Pick a few meal cards below to put in rotation for the week.").classes(
+                        "text-sm text-slate-600"
+                    )
+                else:
+                    meal_lookup = {m["name"]: m for m in state["meals"]}
+                    with ui.row().classes("gap-2 flex-wrap"):
+                        for name in state["weekly_meals"]:
+                            meal_obj = meal_lookup.get(name)
+                            with ui.row().classes(
+                                "items-center gap-1 bg-white px-3 py-1.5 rounded border border-amber-300"
+                            ):
+                                ui.label(name).classes("text-sm font-medium text-slate-800")
+                                if meal_obj:
+                                    ui.button(
+                                        "+ Groceries",
+                                        on_click=lambda _, m=meal_obj: add_meal_ingredients(m),
+                                    ).props("flat dense size=sm")
+                                ui.button(
+                                    "✕",
+                                    on_click=lambda _, n=name: toggle_weekly_meal(n),
+                                ).props("flat dense size=sm color=grey")
+
+            # 2. Full meal library (with optional recipe link/book ref)
+            ui.label("Meal Cards").classes("text-base font-bold text-slate-800 mb-2")
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-2 gap-2 mb-4"):
+                for meal in state["meals"]:
+                    in_week = meal["name"] in state["weekly_meals"]
+                    ref_val = (meal.get("recipe_ref") or "").strip()
+                    card_cls = (
+                        "p-3 border-2 border-amber-400 bg-amber-50/40"
+                        if in_week
+                        else "p-3 border border-slate-200 bg-white"
+                    )
+                    with ui.card().classes(card_cls):
+                        with ui.row().classes("w-full items-start justify-between gap-2"):
+                            with ui.column().classes("gap-0.5"):
+                                ui.label(meal["name"]).classes("text-sm font-semibold text-slate-800")
+                                ui.label(", ".join(meal["ingredients"])).classes("text-xs text-slate-500")
+                                if ref_val:
+                                    if ref_val.startswith(("http://", "https://")):
+                                        ui.link("Recipe link ↗", ref_val, new_tab=True).classes(
+                                            "text-xs text-sky-700"
+                                        )
+                                    else:
+                                        ui.label(f"Ref: {ref_val}").classes("text-xs text-slate-500 italic")
+                            with ui.row().classes("items-center gap-1"):
+                                ui.button(
+                                    "In Week ✓" if in_week else "+ Week",
+                                    on_click=lambda _, n=meal["name"]: toggle_weekly_meal(n),
+                                ).props("unelevated dense size=sm" if in_week else "outline dense size=sm")
+                                ui.button(
+                                    "+ Groceries",
+                                    on_click=lambda _, m=meal: add_meal_ingredients(m),
+                                ).props("flat dense size=sm")
+
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-2"):
                 m_name = ui.input(placeholder="New meal name...").classes("bg-white")
                 m_ings = ui.input(placeholder="Ingredients (comma-separated)...").classes("bg-white")
-                ui.button("Add Meal Card", on_click=lambda _, n=m_name, i=m_ings: add_meal_card(n, i))
+                m_ref = ui.input(placeholder="Recipe URL or cookbook/page...").classes("bg-white")
+            ui.button(
+                "Add Meal Card",
+                on_click=lambda _, n=m_name, i=m_ings, r=m_ref: add_meal_card(n, i, r),
+            ).classes("mb-4")
 
             ui.separator().classes("my-3")
-            with ui.row().classes("w-full items-center justify-between mb-2"):
+
+            # 3. Grocery List + Quick Sides / Veggies
+            with ui.row().classes("w-full items-center justify-between mb-2 flex-wrap gap-2"):
                 ui.label("Grocery List").classes("text-lg font-bold")
-                ui.button("Clear Checked", on_click=clear_checked_groceries).props("flat dense")
+                with ui.row().classes("gap-1"):
+                    ui.button(
+                        "Clear & Move Checked to Check-List",
+                        on_click=lambda: clear_checked_groceries(move_to_check=True),
+                    ).props("flat dense size=sm")
+                    ui.button(
+                        "Clear Checked",
+                        on_click=lambda: clear_checked_groceries(move_to_check=False),
+                    ).props("flat dense size=sm")
+                    if state["groceries"]:
+                        ui.button(
+                            "Clear All",
+                            on_click=clear_all_groceries,
+                        ).props("flat dense size=sm color=grey")
+
+            ui.label("Quick veggies / sides:").classes("text-xs text-slate-500 mb-1")
+            with ui.row().classes("gap-1.5 flex-wrap mb-3"):
+                for side in QUICK_SIDES:
+                    ui.button(
+                        f"+ {side}",
+                        on_click=lambda _, s=side: add_quick_side(s),
+                    ).props("outline dense size=sm")
 
             with ui.row().classes("w-full items-center gap-2 mb-3"):
-                g_in = ui.input(placeholder="Add basic or extra item...").classes("flex-grow")
+                g_in = ui.input(placeholder="Add basic, veggie/side, or extra item...").classes("flex-grow")
                 g_in.on("keydown.enter", lambda _, el=g_in: add_grocery_item(el))
                 ui.button("Add", on_click=lambda _, el=g_in: add_grocery_item(el))
 
             for entry in state["groceries"]:
-                ui.checkbox(
-                    f"{entry['item']} · {entry['aisle']}",
-                    value=entry["checked"],
-                    on_change=lambda e, g=entry: toggle_grocery_item(g, e.value),
+                sources = entry.get("sources") or []
+                with ui.row().classes("w-full items-center justify-between py-1"):
+                    ui.checkbox(
+                        _format_grocery_label(entry),
+                        value=entry["checked"],
+                        on_change=lambda e, g=entry: toggle_grocery_item(g, e.value),
+                    )
+                    if sources:
+                        ui.label(", ".join(sources)).classes("text-xs text-slate-400")
+
+            ui.separator().classes("my-4")
+
+            # 4. Low-pressure "On Hand / Check Before Buying" nudges
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label("On Hand / Check Before Buying").classes("text-lg font-bold text-slate-800")
+                if state["on_hand"]:
+                    ui.button(
+                        "Clear All",
+                        on_click=clear_all_on_hand,
+                    ).props("flat dense size=sm color=grey")
+
+            ui.label(
+                "Light reminders for things already around or from recent meals—no strict inventory."
+            ).classes("text-xs text-slate-500 mb-2")
+
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-4 gap-2 mb-2"):
+                oh_name = ui.input(placeholder="Item to check or use...").classes("bg-white")
+                oh_loc = ui.select(["Fridge", "Pantry", "Freezer"], value="Fridge").classes("bg-white")
+                oh_note = ui.input(placeholder="Optional note (e.g., half bag)...").classes("bg-white")
+                oh_soon = ui.checkbox("Use soon", value=False)
+            ui.button(
+                "Add Check Reminder",
+                on_click=lambda _, n=oh_name, l=oh_loc, t=oh_note, s=oh_soon: add_on_hand_from_ui(
+                    n, l, t, s.value
+                ),
+            ).classes("mb-3")
+
+            if not state["on_hand"]:
+                ui.label("Nothing flagged to check right now.").classes("text-xs text-slate-400")
+            for item in state["on_hand"]:
+                is_soon = bool(item.get("use_soon"))
+                row_cls = (
+                    "w-full items-center justify-between p-2.5 rounded border border-rose-200 bg-rose-50/50 mb-1.5"
+                    if is_soon
+                    else "w-full items-center justify-between p-2.5 rounded border border-slate-200 bg-white mb-1.5"
                 )
+                with ui.row().classes(row_cls):
+                    with ui.column().classes("gap-0"):
+                        badge = " · Use soon" if is_soon else ""
+                        ui.label(f"{item['item']} ({item.get('location', 'Fridge')}{badge})").classes(
+                            "text-sm font-medium text-slate-800"
+                        )
+                        if item.get("note"):
+                            ui.label(item["note"]).classes("text-xs text-slate-500")
+                    with ui.row().classes("items-center gap-1"):
+                        ui.button(
+                            "Use Soon" if not is_soon else "Use Soon ✓",
+                            on_click=lambda _, it=item: toggle_on_hand_use_soon(it),
+                        ).props("flat dense size=sm")
+                        ui.button(
+                            "✕",
+                            on_click=lambda _, iid=item["id"]: remove_on_hand_item(iid),
+                        ).props("flat dense size=sm color=grey")
 
         elif sub == "todos":
             ui.label("Low-pressure list for projects and appointments—no due dates or overdue alerts.").classes(
@@ -611,6 +985,7 @@ def render_main() -> None:
                                     "✕",
                                     on_click=lambda _, eid=ev["id"]: delete_native_event(eid),
                                 ).props("flat dense color=grey")
+
 
 with ui.footer().classes("bg-white border-t border-slate-200 px-4 py-2"):
     with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):

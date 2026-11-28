@@ -71,11 +71,30 @@ DEFAULT_HOUSEHOLD_DATA = {
         "date": "",
         "completed": {},
     },
-    "meals": [
-        {"name": "Taco Night", "ingredients": ["Tortillas", "Ground Turkey", "Salsa", "Avocados"]},
-        {"name": "Sheet-Pan Salmon", "ingredients": ["Salmon", "Broccoli", "Olive Oil", "Lemon"]},
-        {"name": "Pasta & Marinara", "ingredients": ["Pasta", "Marinara Sauce", "Parmesan"]},
+"meals": [
+        {
+            "name": "Tacos",
+            "ingredients": ["Beans", "Tortillas", "Shredded cheese", "Sour cream", "Salsa", "Avocados"],
+            "recipe_ref": "",
+        },
+        {
+            "name": "Sticky miso salmon bowl",
+            "ingredients": ["Salmon", "Sushi rice", "White miso", "Fresh ginger", "Lemons", "Butter", "Cucumber"],
+            "recipe_ref": "https://cooking.nytimes.com/recipes/1025510-sticky-miso-salmon-bowl",
+        },
+        {
+            "name": "Spaghetti and meatballs",
+            "ingredients": ["Pasta", "Marinara Sauce", "Frozen meatballs"],
+            "recipe_ref": "",
+        },
     ],
+    "weekly_meals": [],
+    "groceries": [
+        {"item": "Bananas", "aisle": "Produce", "checked": False, "sources": []},
+        {"item": "Milk", "aisle": "Dairy", "checked": False, "sources": []},
+    ],
+    "on_hand": [],
+    "weekly_meals": [],
     "groceries": [
         {"item": "Bananas", "aisle": "Produce", "checked": False},
         {"item": "Milk", "aisle": "Dairy", "checked": False},
