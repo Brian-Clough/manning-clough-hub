@@ -107,6 +107,17 @@ DEFAULT_HOUSEHOLD_DATA = {
             {"label": "Bug spray & first aid", "checked": False},
         ],
     },
+    "calendar_events": [
+        {
+            "id": "evt_1",
+            "title": "Library storytime",
+            "date": "2026-11-28",
+            "time": "10:30",
+            "all_day": False,
+            "owner": "Household",
+            "source": "app",
+        }
+    ],
 }
 
 
