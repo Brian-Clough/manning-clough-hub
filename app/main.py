@@ -17,6 +17,8 @@ import prefs as pf
 import previews as pv
 import status as st
 import together as tg
+import icons
+from glyphs import show_face, show_icon
 from backup import backup_database
 from storage import load_section, save_section, session_secret
 
@@ -34,6 +36,7 @@ ui.add_head_html(
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Household Hub">
     <link rel="apple-touch-icon" href="/assets/icon-180.png">
+    <link rel="icon" type="image/svg+xml" href="/assets/app-icon.svg">
     <link rel="icon" type="image/png" href="/assets/icon-192.png">
     <style>
       html.pref-text-large { font-size: 18px; }
@@ -85,9 +88,22 @@ ui.add_head_html(
       h1, h2, h3, .font-serif-title {
         font-family: 'Lora', Georgia, serif;
       }
+      .q-btn { text-transform: none !important; letter-spacing: 0 !important; }
+      .q-btn__content { font-weight: 600; }
       .q-card {
-        box-shadow: 0 2px 6px rgba(72, 61, 44, 0.05);
+        box-shadow: 0 2px 8px rgba(72, 61, 44, 0.06);
+        border-radius: 20px;
       }
+      /* Softer family colours than Tailwind's brights; they are stored on each person as class names. */
+      .bg-teal-100 { background-color: #e0ece3 !important; } .border-teal-300 { border-color: #b5cdbb !important; }
+      .bg-sky-100 { background-color: #dfeaef !important; } .border-sky-300 { border-color: #b7cdd8 !important; }
+      .bg-amber-100 { background-color: #f6ebcf !important; } .border-amber-300 { border-color: #e2cf9f !important; }
+      .bg-indigo-100 { background-color: #e6e2f0 !important; } .border-indigo-300 { border-color: #c8c0dc !important; }
+      .hub-nav .q-btn { border-radius: 16px; color: #5c5549; padding: 4px 0; min-height: 56px; }
+      .hub-nav .q-btn .q-icon { font-size: 30px; margin-bottom: 2px; }
+      .hub-nav .q-btn__content { font-size: 12px; }
+      .hub-nav .hub-nav-active { background: #e3ede5; color: #2f4a38; }
+      .hub-nav .hub-nav-active .q-btn__content { font-weight: 700; }
       .q-field--outlined .q-field__control {
         border-radius: 12px;
         background: #fcfaf5;
@@ -209,6 +225,8 @@ def format_event_time(ev: dict) -> str:
 def set_tab(tab_name: str) -> None:
     view()["active_tab"] = tab_name
     view()["selected_member_id"] = None
+    if "_nav" in view():
+        view()["_nav"]()
     refresh_view()
 
 
@@ -518,7 +536,8 @@ def render_choice_board() -> None:
         if editing:
             for c in shown:
                 with ui.row().classes("w-full items-center gap-2 mb-1" + (" opacity-50" if c["hidden"] else "")):
-                    ui.label(f"{c['icon']} {c['label']}").classes("flex-1 text-sm")
+                    show_icon(c["icon"], 26)
+                    ui.label(c["label"]).classes("flex-1 text-sm")
                     ui.button("Show" if c["hidden"] else "Hide", on_click=lambda _, cid=c["id"], h=c["hidden"]: hide_choice(cid, not h)).props("flat dense size=sm rounded")
                     ui.button("Remove", on_click=lambda _, cid=c["id"]: remove_choice(cid)).props("flat dense size=sm rounded")
             with ui.row().classes("w-full items-center gap-2 mt-2"):
@@ -533,7 +552,7 @@ def render_choice_board() -> None:
                         "p-3 rounded-2xl items-center text-center cursor-pointer border "
                         + ("bg-[#e6efe8] border-[#9ab8a3]" if chosen else "bg-[#f8f4eb] border-[#e2d8c3] hover:bg-[#f2ece0]")
                     ).on("click", lambda _, cid=c["id"]: pick_choice(None if picked == cid else cid)):
-                        ui.label(c["icon"]).classes("text-3xl")
+                        show_icon(c["icon"], 40)
                         ui.label(c["label"]).classes("text-sm font-medium mt-1")
             if picked is not None and any(c["id"] == picked for c in shown):
                 ui.label("That sounds good. Enjoy.").classes("text-sm text-[#3f5a47] mt-3").mark("choice-picked")
@@ -1109,16 +1128,16 @@ def render_status_strip() -> None:
                 f"{'cursor-pointer hover:brightness-[0.99] ' if mine else ''}transition-all items-center text-center"
             ).on("click", lambda _, mid=m["id"]: open_status_editor(mid)):
                 with ui.row().classes("items-center justify-center gap-2"):
-                    ui.label(m["avatar"]).classes("text-2xl leading-none")
+                    show_face(m, 34)
                     ui.label(m["name"]).classes("font-serif-title font-semibold text-base text-[#2b2823]")
                 if seen["card"]:
                     with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
-                        ui.label(seen["card"]["icon"]).classes("text-lg leading-none")
+                        show_icon(seen["card"]["icon"], 22)
                         ui.label(seen["card"]["title"]).classes("text-xs font-semibold text-[#3d3556]")
                     ui.label(seen["card"]["note"]).classes("text-xs text-[#544e44] mt-1")
                 elif seen["status"]:
                     with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
-                        ui.label(seen["status"][0]).classes("text-lg leading-none")
+                        show_icon(seen["status"][0], 22)
                         ui.label(seen["status"][1]).classes("text-xs font-medium text-[#544e44]")
                 elif mine:
                     ui.label("Tap to say how you are").classes("text-xs text-[#7d7568] mt-1.5")
@@ -1133,7 +1152,7 @@ def render_status_editor(member_id: str) -> None:
     with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
         with ui.row().classes("w-full items-center justify-between mb-4"):
             with ui.row().classes("items-center gap-2.5"):
-                ui.label(member["avatar"]).classes("text-3xl")
+                show_face(member, 40)
                 ui.label("How are you feeling?").classes("font-serif-title text-xl font-bold text-[#2b2823]")
             ui.button("Done", on_click=lambda: open_status_editor(None)).props("flat rounded")
 
@@ -1151,7 +1170,7 @@ def render_status_editor(member_id: str) -> None:
                 with ui.card().mark(f"preset-{opt['label']}").classes(btn_cls).on(
                     "click", lambda _, o=opt: apply_status(o["icon"], o["label"])
                 ):
-                    ui.label(opt["icon"]).classes("text-3xl")
+                    show_icon(opt["icon"], 40)
                     ui.label(opt["label"]).classes("text-sm font-medium text-[#2b2823] mt-1.5")
 
         with ui.row().classes("w-full items-center gap-2 mt-2"):
@@ -1170,7 +1189,7 @@ def render_status_editor(member_id: str) -> None:
                     + ("bg-[#ece8f4] border-[#c9bfe0]" if active else "bg-[#f6f3fa] border-[#e0d9ee] hover:bg-[#ece8f4]")
                 ).on("click", lambda _, cid=c["id"]: raise_support_card(cid)):
                     with ui.row().classes("items-center gap-2"):
-                        ui.label(c["icon"]).classes("text-2xl")
+                        show_icon(c["icon"], 30)
                         ui.label(c["title"]).classes("text-sm font-semibold text-[#3d3556]")
                     ui.label(c["note"]).classes("text-xs text-[#544e44] mt-1")
         if member.get("support"):
@@ -1243,6 +1262,7 @@ def render_announcement_board() -> None:
                             "Edit",
                             on_click=lambda: (
                                 view().update({"active_tab": "items", "items_subtab": "meals"}),
+                                view()["_nav"](),
                                 refresh_view(),
                             ),
                         ).props("flat dense size=sm rounded")
@@ -1362,7 +1382,7 @@ def render_routine_steps(routine: dict) -> None:
                 with ui.card().mark(f"step-{step['id']}").classes(cls).on(
                     "click", lambda _, sid=step["id"]: routine_do(rt.toggle_done, routine, sid)
                 ):
-                    ui.label(step["icon"]).classes("text-4xl")
+                    show_icon(step["icon"], 48)
                     ui.label(step["label"]).classes("text-base font-semibold mt-2 text-[#2b2823]")
                     ui.label(
                         "Done" if done else ("Not today, that's okay" if skipped else "When you're ready")
@@ -2008,6 +2028,7 @@ def render_main() -> None:
 
 @ui.page("/")
 def index() -> None:
+    ui.colors(primary="#4f6d58", secondary="#8c6d46", accent="#b86b4b")
     me_id = signed_in_member_id(state["members"])
     if me_id is None:
         notes = {
@@ -2032,20 +2053,43 @@ def index() -> None:
     ui.timer(5.0, timer_tick)
 
     with ui.header().classes("bg-transparent text-[#2b2823] px-4 pt-3 pb-0 shadow-none"):
-        with ui.row().classes("w-full max-w-4xl mx-auto justify-end items-center gap-2"):
-            ui.label(f"{me['avatar']} {me['name']}").classes("text-sm font-medium")
-            ui.button("Settings", on_click=lambda: set_tab("settings")).props("flat dense rounded size=sm")
-            ui.button("Switch person", on_click=sign_out).props("flat dense rounded size=sm")
+        with ui.row().classes("w-full max-w-4xl mx-auto justify-end items-center gap-1 no-wrap"):
+            show_face(me, 28)
+            ui.label(me["name"]).classes("text-sm font-semibold mr-1")
+            ui.button("Settings", on_click=lambda: set_tab("settings")).props(
+                'flat dense rounded size=sm color=primary icon="img:/icons/settings.svg"'
+            )
+            ui.button("Switch person", on_click=sign_out).props(
+                'flat dense rounded size=sm color=primary icon="img:/icons/switch.svg"'
+            )
 
-    with ui.footer().classes(
-        "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
-    ):
-        with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
-            ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=md rounded")
-            ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=md rounded")
-            ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=md rounded")
-            ui.button("🤝 Together", on_click=lambda: set_tab("together")).props("flat size=md rounded")
-            ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=md rounded")
+    nav_buttons: dict[str, ui.button] = {}
+
+    def mark_active_tab() -> None:
+        current = view()["active_tab"]
+        for name, btn in nav_buttons.items():
+            if name == current:
+                btn.classes(add="hub-nav-active")
+            else:
+                btn.classes(remove="hub-nav-active")
+
+    view()["_nav"] = mark_active_tab
+
+    with ui.footer().classes("bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-2 py-1"):
+        with ui.row().classes("hub-nav w-full max-w-4xl mx-auto no-wrap gap-1 items-stretch"):
+            for tab, label in (
+                ("home", "Home"),
+                ("schedules", "Schedules"),
+                ("items", "Items"),
+                ("together", "Together"),
+                ("calendar", "Calendar"),
+            ):
+                nav_buttons[tab] = (
+                    ui.button(label, on_click=lambda _, t=tab: set_tab(t))
+                    .props(f'flat stack no-caps icon="img:/icons/{tab}.svg"')
+                    .classes("flex-1 min-w-0")
+                )
+    mark_active_tab()
 
     main()
 
@@ -2058,6 +2102,16 @@ async def nightly_backup() -> None:
         await run.io_bound(backup_database, config.DB_PATH, config.BACKUP_DIR, config.BACKUP_KEEP)
     except Exception:
         logging.getLogger("hub").exception("Database backup failed")
+
+
+@app.get("/icons/{key}.svg")
+def drawn_icon(key: str):
+    from fastapi import Response
+
+    body = icons.svg(key)
+    if body is None:
+        return Response(status_code=404)
+    return Response(body, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/manifest.webmanifest")

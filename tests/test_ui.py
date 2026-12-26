@@ -386,3 +386,9 @@ async def test_it_can_be_added_to_a_homescreen(user: User):
     body = response.json()
     assert body["display"] == "standalone" and body["name"] == "Household Hub"
     assert {i["sizes"] for i in body["icons"]} >= {"192x192", "512x512"}
+
+
+async def test_drawn_icons_are_served(user: User):
+    response = await user.http_client.get("/icons/leaf.svg")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("image/svg+xml")
+    assert (await user.http_client.get("/icons/nope.svg")).status_code == 404
