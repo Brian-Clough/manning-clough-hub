@@ -48,7 +48,8 @@ def _pin_pad(on_complete) -> None:
     ui.button("Start again", on_click=clear).props("flat dense rounded")
 
 
-def render_signin(members: list[dict]) -> None:
+def render_signin(members: list[dict], reset_notes: dict | None = None, on_new_signin=None) -> None:
+    reset_notes = reset_notes or {}
     box = ui.column().classes("w-full max-w-md mx-auto p-4 gap-4")
 
     def pick_person() -> None:
@@ -88,6 +89,10 @@ def render_signin(members: list[dict]) -> None:
         box.clear()
         with box, ui.card().classes(CARD):
             header(member, "First time here. How would you like to sign in?")
+            if member["id"] in reset_notes:
+                ui.label(f"Your sign-in was cleared by {reset_notes[member['id']]}, so you can choose a new one.").classes(
+                    "text-xs text-[#6b645b]"
+                )
             ui.button("🐻 🌙 🚀 🐙  Pictures", on_click=lambda: setup_pin(member)).props("unelevated rounded").classes("w-full")
             ui.button("🔑  A password", on_click=lambda: setup_password(member)).props("outline rounded").classes("w-full")
             back_button()
@@ -109,6 +114,8 @@ def render_signin(members: list[dict]) -> None:
                     prompt.text = "Those didn't match. Pick your four pictures"
                     return
                 auth.set_credential(member["id"], "pin", auth.pin_to_secret(chosen))
+                if on_new_signin:
+                    on_new_signin(member["id"])
                 _finish(member["id"])
 
             _pin_pad(done)
@@ -130,6 +137,8 @@ def render_signin(members: list[dict]) -> None:
                 except ValueError as exc:
                     ui.notify(str(exc), type="warning")
                     return
+                if on_new_signin:
+                    on_new_signin(member["id"])
                 _finish(member["id"])
 
             ui.button("Save and go in", on_click=save).props("unelevated rounded").classes("w-full")

@@ -61,6 +61,14 @@ def set_credential(member_id: str, kind: str, secret: str) -> None:
     save_section(SECTION, creds)
 
 
+def reset_credential(member_id: str) -> None:
+    """Remove someone's sign-in so they can choose a new one. The caller must check who is asking."""
+    creds = load_section(SECTION)
+    creds.pop(member_id, None)
+    save_section(SECTION, creds)
+    _failures.pop(member_id, None)
+
+
 def seconds_locked(member_id: str, now: float | None = None) -> int:
     now = time.monotonic() if now is None else now
     recent = [t for t in _failures.get(member_id, []) if now - t < LOCKOUT_SECONDS]
