@@ -5,6 +5,7 @@ from nicegui import app, run, ui
 from calendar_sync import fetch_upcoming_events
 import config
 from signin import render_signin, signed_in_member_id, sign_out
+from backup import backup_database
 from storage import load_section, save_section, session_secret
 
 LOCAL_TZ = config.TIMEZONE
@@ -1203,13 +1204,27 @@ def index() -> None:
     main()
 
 
+async def nightly_backup() -> None:
+    await run.io_bound(backup_database, config.DB_PATH, config.BACKUP_DIR, config.BACKUP_KEEP)
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    """For the host's health check: confirms the app is up and the database can be read."""
+    load_section("members")
+    return {"ok": True}
+
+
 app.on_startup(refresh_calendar)
+app.on_startup(nightly_backup)
 app.timer(900.0, refresh_calendar)
+app.timer(24 * 60 * 60.0, nightly_backup, immediate=False)
 
 if __name__ in {"__main__", "__mp_main__"}:
     ui.run(
         title="Household Hub",
         port=config.PORT,
         reload=config.DEV,
+        show=False,
         storage_secret=session_secret(config.STORAGE_SECRET),
     )

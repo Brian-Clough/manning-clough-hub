@@ -103,3 +103,9 @@ async def test_the_app_is_not_visible_before_signing_in(user: User):
     await user.should_see("Who's using this?")
     await user.should_not_see("Calm / Steady")
     await user.should_not_see("Brush Teeth")
+
+
+async def test_health_check_answers_without_signing_in(user: User):
+    response = await user.http_client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}

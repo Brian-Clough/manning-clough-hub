@@ -4,6 +4,8 @@ HUB_DB_PATH        SQLite file (default data/household.db). In production, point
                    persistent volume.
 HUB_TIMEZONE       IANA timezone for "today" and calendar times (default America/Chicago).
 HUB_PORT           Port to serve on (default 8080).
+HUB_BACKUP_DIR     Where nightly database copies go (default: a "backups" folder next to the database).
+HUB_BACKUP_KEEP    How many copies to keep (default 14).
 HUB_STORAGE_SECRET  Signs the cookie that keeps a device signed in. If unset, one is generated
                    on first start and kept in the database (so sign-ins survive restarts).
 HUB_DEV            Set to 1 for auto-reload while developing. Leave unset in production.
@@ -41,3 +43,5 @@ PORT = int(os.getenv("HUB_PORT", "8080"))
 DEV = os.getenv("HUB_DEV", "") == "1"
 CALENDAR_FEEDS = _feeds()
 STORAGE_SECRET = os.getenv("HUB_STORAGE_SECRET", "").strip()
+BACKUP_DIR = Path(os.getenv("HUB_BACKUP_DIR", "") or DB_PATH.parent / "backups")
+BACKUP_KEEP = max(1, int(os.getenv("HUB_BACKUP_KEEP", "14")))
