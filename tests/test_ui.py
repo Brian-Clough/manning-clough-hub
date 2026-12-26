@@ -77,15 +77,15 @@ async def test_picture_pin_sign_up_sign_out_and_back_in(user: User):
     for _ in range(2):  # pick, then confirm
         for emoji in ("🐻", "🌙", "🚀", "🐙"):
             await go(user, emoji)
-    await user.should_see("Calm / Steady")
+    await user.should_see("Switch person")
     await go(user, "Switch person", "Who's using this?")
     await go(user, "Sylvan", "Tap your four pictures")
     for emoji in ("🐻", "🌙", "🚀", "🍎"):  # wrong last picture
         await go(user, emoji)
-    await user.should_not_see("Calm / Steady")
+    await user.should_not_see("Switch person")
     for emoji in ("🐻", "🌙", "🚀", "🐙"):
         await go(user, emoji)
-    await user.should_see("Calm / Steady")
+    await user.should_see("Switch person")
 
 
 async def test_wrong_password_is_refused_and_nothing_is_shown(user: User):
@@ -141,3 +141,45 @@ async def test_ticking_a_step_and_setting_it_aside_for_today(user: User):
     user.find(kind=ui.button, content="Not today").click()
     await user.should_see("Not today, that's okay")
     await user.should_not_see("overdue")
+
+
+async def test_status_is_private_until_shared_and_only_you_can_change_yours(user: User, create_user: Callable[[], User]):
+    other = create_user()
+    await join(user)  # Amy
+    await join(other, "Brian")
+    # Merlin's and Sylvan's seeded statuses are private: Brian sees names, not their feelings
+    await other.should_not_see("High Energy")
+    await other.should_not_see("Happy / Sillies")
+    await user.should_see("Only you can see this")
+
+    # Brian cannot open Amy's editor
+    other.find(marker="person-m1").click()
+    await other.should_not_see("How are you feeling?")
+
+    # Amy picks a status while private: Brian still can't see it
+    user.find(marker="person-m1").click()
+    await user.should_see("Only you see this unless you choose to show it.")
+    user.find(marker="preset-Low Battery").click()
+    await user.should_see("Low Battery")
+    await other.should_not_see("Low Battery")
+
+    # Amy shares it: now Brian sees it, live
+    user.find(marker="person-m1").click()
+    await user.should_see("Show others")
+    user.find(kind=ui.switch, content="Show others").click()
+    await other.should_see("Low Battery")
+
+
+async def test_support_card_shows_to_everyone_and_can_be_taken_down(user: User, create_user: Callable[[], User]):
+    other = create_user()
+    await join(user)
+    await join(other, "Brian")
+    user.find(marker="person-m1").click()
+    await user.should_see("Tell everyone what would help")
+    user.find(marker="support-quiet").click()
+    await other.should_see("I need quiet")
+    await other.should_see("You don't need to answer.")
+    user.find(marker="person-m1").click()
+    await user.should_see("Take my card down")
+    await go(user, "Take my card down")
+    await other.should_not_see("I need quiet")
