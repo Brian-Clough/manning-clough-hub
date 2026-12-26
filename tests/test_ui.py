@@ -18,7 +18,7 @@ async def join(user: User, name: str = "Amy", password: str = "a-long-password")
     await go(user, "A password", "Choose a password")
     user.find("Password").type(password)
     user.find("Type it again").type(password)
-    await go(user, "Save and go in", "Calm / Steady")
+    await go(user, "Save and go in", "Switch person")
 
 
 async def open_todos(user: User) -> None:
@@ -280,3 +280,117 @@ async def test_a_vetoed_meal_can_be_put_on_the_family_meeting_list_without_namin
     await go(brian, "Together", "Family meeting")
     await brian.should_see("Tacos: someone can't do this one")
     await brian.should_not_see("Amy can't")
+
+
+async def test_comfort_settings_are_saved_for_you_alone(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)
+    await join(brian, "Brian")
+    await go(user, "Settings", "Make it comfortable")
+    user.find(marker="pref-text_size-large").click()
+    user.find(marker="pref-contrast-high").click()
+    user.find(marker="pref-theme-calm").click()
+    await user.should_see("Make it comfortable")
+    from storage import load_section
+
+    saved = load_section("prefs")
+    assert saved["m1"] == {"text_size": "large", "contrast": "high", "theme": "calm"}
+    assert "m2" not in saved
+
+
+async def test_low_demand_day_tucks_routines_and_todos_away_for_everyone(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)
+    await join(brian, "Brian")
+    await go(brian, "Schedules", "Your routines")
+    user.find(marker="low-demand-home").click()
+    await brian.should_see("Low-demand day")
+    await brian.should_see("Routines are tucked away")
+    await brian.should_see("What could I do now?")  # the optional menu stays
+    await go(brian, "Items", "Meals & Groceries")
+    await go(brian, "To-Dos", "Low-demand day. To-dos are tucked away")
+    await user.should_see("Low-demand day")
+
+
+async def test_choice_board_is_yours_and_surprise_me_suggests_one(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)
+    await join(brian, "Brian")
+    await go(user, "Schedules", "What could I do now?")
+    await go(brian, "Schedules", "What could I do now?")
+    user.find(marker="choices-edit").click()
+    await user.should_see("Remove")
+    user.find("Add something you like...").type("Bake bread")
+    await go(user, "Add")
+    user.find(marker="choices-edit").click()
+    await user.should_see("Surprise me")
+    await user.should_see("Bake bread")
+    await brian.should_not_see("Bake bread")
+    user.find(marker="surprise-me").click()
+    await user.should_see("That sounds good. Enjoy.")
+
+
+async def test_gentle_timer_shows_words_not_numbers_unless_asked(user: User):
+    await join(user)
+    await go(user, "Schedules", "A gentle timer")
+    user.find(marker="timer-10").click()
+    await user.should_see("Plenty of time")
+    await user.should_not_see("about")
+    await go(user, "Put it away", "10 minutes")
+
+
+async def test_thank_you_notes_reach_only_the_person_they_are_for(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    merlin = create_user()
+    await join(user)  # Amy
+    await join(brian, "Brian")
+    await join(merlin, "Merlin")
+    for u in (user, brian, merlin):
+        await open_together(u)
+    user.find(kind=ui.select).elements.pop().set_value("m2")
+    user.find("Thank you for...").type("Thank you for fixing the bike")
+    user.find(marker="thanks-send").click()
+    await brian.should_see("Thank you for fixing the bike")
+    await merlin.should_not_see("Thank you for fixing the bike")
+
+
+async def test_what_to_expect_on_a_calendar_event(user: User):
+    await join(user)
+    await go(user, "Calendar", "Shared Family Calendar")
+    user.find("New event title...").type("Dentist")
+    await go(user, "Add Event")
+    await user.should_see("Dentist")
+    await go(user, "What to expect")
+    await user.should_see("No details yet")
+    await go(user, "Add or change details")
+    await user.should_see("How long")
+    user.find("Who will be there").type("Dr. Lee")
+    user.find("How long").type("about 30 minutes")
+    user.find(marker="preview-save").click()
+    await user.should_see("Who will be there: Dr. Lee")
+    await user.should_see("How long: about 30 minutes")
+
+
+async def test_a_password_holder_can_clear_someones_sign_in_and_they_are_told_who(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)  # Amy, password
+    await join(brian, "Brian")
+    await go(user, "Settings", "Help someone sign in again")
+    user.find(kind=ui.select).elements.pop().set_value("m2")
+    user.find("Your password").type("a-long-password")
+    user.find(marker="reset-go").click()
+    from storage import load_section
+
+    await user.should_see("Done. Brian will choose a new sign-in")
+    assert "m2" not in load_section("credentials")
+    await go(brian, "Switch person", "Who's using this?")
+    await go(brian, "Brian", "First time here")
+    await brian.should_see("cleared by Amy")
+
+
+async def test_it_can_be_added_to_a_homescreen(user: User):
+    response = await user.http_client.get("/manifest.webmanifest")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["display"] == "standalone" and body["name"] == "Household Hub"
+    assert {i["sizes"] for i in body["icons"]} >= {"192x192", "512x512"}

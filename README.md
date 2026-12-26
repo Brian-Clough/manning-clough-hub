@@ -4,6 +4,17 @@ A household organiser for our family: who is where, today's plans, routines, mea
 
 Everyone has their own sign-in. The app shows nothing until someone picks who they are.
 
+## What is in it
+
+- **Home**: announcements, and everyone's cards. How you feel is private unless you choose to show it. One tap puts up a support card (*I need quiet*, *Words are hard right now*, and others).
+- **Schedules**: your own routines, which only you can see, change and tick (rename, reorder, hide, *Not today*). A menu of things you could do now, with *Surprise me*. A gentle timer that shows words and a bar, never a sound.
+- **Items**: meals (everyone votes; *Can't do this one* is a veto; *Safe for me* marks foods you always eat), groceries, to-dos, packing lists.
+- **Together**: ideas that need agreement from the people they affect, the family meeting list, and thank-you notes.
+- **Calendar**: shared calendar with *What to expect* for each event (who, how long, can we leave early, how loud, a picture).
+- **Settings**: text size, contrast, easier-to-read letters, calmer colours, less movement; a *low-demand day* switch that tucks routines and to-dos away until midnight; helping someone sign in again.
+
+By design there are no red marks, streaks, scores, overdue warnings, reminders or notifications, and no screen where an adult can see how a child is doing.
+
 ## Run it on your own computer
 
 ```bash
@@ -25,6 +36,7 @@ All optional. Set as environment variables (on the host, as "secrets" or "env").
 | `HUB_PORT` | Port to serve on. | `8080` |
 | `HUB_STORAGE_SECRET` | Signs the cookie that keeps a device signed in. If unset, one is generated once and kept in the database. | generated |
 | `HUB_BACKUP_DIR` | Where nightly database copies go. | `backups/` next to the database |
+| `HUB_PHOTO_DIR` | Where event pictures are kept. | `photos/` next to the database |
 | `HUB_BACKUPS` | Set to `off` to stop automatic backups (the tests do this). | `on` |
 | `HUB_BACKUP_KEEP` | How many copies to keep. | `14` |
 | `CALENDAR_FEEDS` | Calendars to show, as JSON: `[{"owner":"Amy","url":"https://.../basic.ics"}]`. Treat the URLs like passwords. | none |
@@ -56,12 +68,24 @@ To update later: merge to `main`, then `fly deploy`.
 - Four pictures is easy for kids and fine at home, but guessable by a determined stranger. If the site is public and that worries you, use passwords.
 - There is no "forgot my sign-in" button yet. To reset one, delete that person's entry from the `credentials` section of the database (ask for help; it is a two-minute job).
 
+## A trial run with the family
+
+1. Deploy (above) and open the address on your own phone first.
+2. Add it to each person's home screen: on iPhone use Share, then *Add to Home Screen*; on Android use the browser menu, then *Install app* or *Add to Home screen*. It then opens full screen with a leaf icon.
+3. Sit down together and have everyone claim their name. Kids can pick four pictures; adults can pick either.
+4. Look at **Settings** together. Let each person set how it looks for them.
+5. Let the kids rewrite what they will see: the steps in their routines (*Make it mine*), their *What could I do now?* menu, and the wording of the four support cards (`SUPPORT_CARDS` in `app/status.py`, if you want to change them for everyone).
+6. Try for a week. Keep a list of what annoys anyone. Anything that feels like being told what to do is a bug.
+
+If someone forgets their sign-in, a person who signs in with a password can clear it in **Settings**. The person is told who did it.
+
 ## Backups
 
 - Every 24 hours, and each time the app starts, it makes a consistent copy of the database in the backups folder and keeps the newest 14.
 - Those copies live on the same volume as the database. They protect against mistakes, not against losing the volume. Once in a while, download one:
   `fly ssh sftp shell` then `get /data/backups/household-YYYY-MM-DD_HHMMSS.db`
   (or take a Fly volume snapshot: `fly volumes snapshots create <volume-id>`).
+- Event pictures are stored on the same volume in `photos/` but are not included in the nightly database copies. They are small; download them when you download a backup.
 - To restore: stop the app (`fly scale count 0`), put the chosen file at `/data/household.db`, then `fly scale count 1`.
 
 ## Checking it is healthy

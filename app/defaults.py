@@ -139,4 +139,9 @@ DEFAULT_HOUSEHOLD_DATA = {
     "routines": {},
     "meal_prefs": {"votes": {}, "safe": {}},
     "together": {"proposals": [], "topics": [], "next_id": 1},
+    "prefs": {},
+    "household": {"low_demand_date": "", "resets": {}},
+    "choices": {},
+    "gratitude": {"notes": [], "next_id": 1},
+    "previews": {},
 }

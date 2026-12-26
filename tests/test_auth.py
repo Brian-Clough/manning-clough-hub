@@ -76,3 +76,15 @@ def test_lockout_after_repeated_misses_then_expires():
 
 def test_unknown_person_never_checks_true():
     assert not auth.check("nobody", "anything")
+
+
+def test_reset_removes_the_sign_in_so_a_new_one_can_be_chosen():
+    auth.set_credential("m3", "password", "old-password-1")
+    for _ in range(auth.MAX_FAILURES):
+        auth.check("m3", "wrong")
+    assert auth.seconds_locked("m3") > 0
+    auth.reset_credential("m3")
+    assert not auth.has_credential("m3") and auth.seconds_locked("m3") == 0
+    auth.set_credential("m3", "pin", auth.pin_to_secret(["🐻", "🌙", "🚀", "🐙"]))
+    assert auth.credential_kind("m3") == "pin"
+    auth.reset_credential("nobody")  # harmless

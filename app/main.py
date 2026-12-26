@@ -8,6 +8,13 @@ import config
 from signin import render_signin, signed_in_member_id, sign_out
 import mealprefs as mp
 import routines as rt
+import auth
+import choices as ch
+import time
+import household as hld
+import gratitude as gr
+import prefs as pf
+import previews as pv
 import status as st
 import together as tg
 from backup import backup_database
@@ -16,13 +23,51 @@ from storage import load_section, save_section, session_secret
 LOCAL_TZ = config.TIMEZONE
 
 os.makedirs("app/assets", exist_ok=True)
+config.PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+app.add_static_files("/photos", str(config.PHOTO_DIR))
 app.add_static_files("/assets", "app/assets")
+
+ui.add_head_html(
+    """
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#4f6d58">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Household Hub">
+    <link rel="apple-touch-icon" href="/assets/icon-180.png">
+    <link rel="icon" type="image/png" href="/assets/icon-192.png">
+    <style>
+      html.pref-text-large { font-size: 18px; }
+      html.pref-text-xlarge { font-size: 20px; }
+      html.pref-calm-motion *, html.pref-calm-motion *::before, html.pref-calm-motion *::after {
+        transition: none !important; animation: none !important; scroll-behavior: auto !important;
+      }
+      html.pref-easy-font body, html.pref-easy-font .font-serif-title, html.pref-easy-font h1,
+      html.pref-easy-font h2, html.pref-easy-font h3, html.pref-easy-font button, html.pref-easy-font input {
+        font-family: 'Lexend', 'Plus Jakarta Sans', sans-serif !important;
+      }
+      html.pref-contrast body { color: #000; }
+      html.pref-contrast [class*="text-[#6b645b]"], html.pref-contrast [class*="text-[#7d7568]"],
+      html.pref-contrast [class*="text-[#544e44]"], html.pref-contrast [class*="text-[#5c5549]"] { color: #1d1a16 !important; }
+      html.pref-contrast .q-card { border: 2px solid #2b2823 !important; }
+      html.pref-contrast .q-btn--outline { border-width: 2px; }
+      html.pref-theme-calm { --q-primary: #5b7a8c; }
+      html.pref-theme-calm body { background-color: #eef1f3; background-image: none; }
+      html.pref-theme-calm [class*="bg-[#fcfaf5]"] { background-color: #f6f8f9 !important; }
+      html.pref-theme-calm [class*="bg-[#f8f4eb]"], html.pref-theme-calm [class*="bg-[#f5efe2]"] { background-color: #eaeff2 !important; }
+      html.pref-theme-calm [class*="border-[#e5dec9]"], html.pref-theme-calm [class*="border-[#e2d8c3]"] { border-color: #cfd8dc !important; }
+      html.pref-theme-calm .bg-teal-100, html.pref-theme-calm .bg-sky-100, html.pref-theme-calm .bg-amber-100,
+      html.pref-theme-calm .bg-indigo-100 { background-color: #e6ecef !important; border-color: #cfd8dc !important; }
+    </style>
+    """,
+    shared=True,
+)
+
 
 ui.add_head_html(
     """
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Lexend:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
       :root {
         --q-primary: #4f6d58;
@@ -75,6 +120,11 @@ state = {
     "weekly_meals": load_section("weekly_meals"),
     "meal_prefs": load_section("meal_prefs"),
     "together": load_section("together"),
+    "prefs": load_section("prefs"),
+    "household": load_section("household"),
+    "choices": load_section("choices"),
+    "previews": load_section("previews"),
+    "gratitude": load_section("gratitude"),
     "groceries": load_section("groceries"),
     "on_hand": load_section("on_hand"),
     "todos": load_section("todos"),
@@ -85,11 +135,17 @@ state = {
 # What this browser tab is looking at. Kept per connected client so two people using the app at
 # once do not move each other's screens. The household's data stays in `state` and is shared.
 VIEW_DEFAULTS = {
-    "active_tab": "home",  # home | schedules | items | together | calendar
+    "active_tab": "home",  # home | schedules | items | together | settings | calendar
     "selected_member_id": None,
     "board_page": 0,  # 0 = Today's Plans, 1 = Family Board
     "active_routine": None,  # routine id; None = the first visible one
     "routine_edit": False,
+    "choice_edit": False,
+    "open_event": None,  # key of the calendar event whose details are open
+    "edit_preview": False,
+    "picked_choice": None,
+    "timer_end": None,  # epoch seconds when the gentle timer finishes
+    "timer_len": 0,
     "idea_affects": None,  # who a new idea affects; None = everyone
     "me": None,  # set once the page knows who is signed in
     "items_subtab": "meals",  # meals | todos | packing
@@ -303,6 +359,192 @@ def routine_set_hidden(routine: dict, hidden: bool) -> None:
     routine_changed()
 
 
+# --- Comfort settings, low-demand day, sign-in reset ---
+def today_iso() -> str:
+    return datetime.now(ZoneInfo(LOCAL_TZ)).date().isoformat()
+
+
+def low_demand_today() -> bool:
+    return hld.is_low_demand(state["household"], today_iso())
+
+
+def set_low_demand(on: bool) -> None:
+    hld.set_low_demand(state["household"], today_iso(), on)
+    persist("household")
+    refresh_all()
+
+
+def my_prefs() -> dict:
+    return pf.get(state["prefs"], my_id())
+
+
+def look_script(classes: list[str]) -> str:
+    names = ", ".join(f"'{c}'" for c in classes)
+    return (
+        "const h=document.documentElement;"
+        "Array.from(h.classList).filter(c=>c.startsWith('pref-')).forEach(c=>h.classList.remove(c));"
+        f"[{names}].forEach(c=>h.classList.add(c));"
+    )
+
+
+def apply_look() -> None:
+    """Show this person's comfort settings on this screen right now."""
+    ui.run_javascript(look_script(pf.css_classes(my_prefs())))
+
+
+def set_my_pref(key: str, value) -> None:
+    if pf.set_pref(state["prefs"], my_id(), key, value):
+        persist("prefs")
+        apply_look()
+
+
+def reset_someones_signin(member_id: str, my_password: str) -> str:
+    """Let one household member clear another's sign-in so they can choose a new one. Needs the
+    helper's own password, so a child's picture PIN cannot do it, and the person whose sign-in was
+    cleared is told who did it."""
+    me = my_id()
+    if member_id == me:
+        return "Use Switch person, then pick your name, to sign in again."
+    if auth.credential_kind(me) != "password":
+        return "Only someone who signs in with a password can do this."
+    if not auth.check(me, my_password):
+        return "That password didn't match."
+    auth.reset_credential(member_id)
+    hld.note_reset(state["household"], member_id, me)
+    persist("household")
+    return f"Done. {member_name(member_id)} will choose a new sign-in next time."
+
+
+# --- Choice board and gentle timer ---
+def my_choices() -> list[dict]:
+    return ch.mine(state["choices"], my_id())
+
+
+def choices_changed() -> None:
+    persist("choices")
+    refresh_view()
+
+
+def pick_choice(choice_id: int | None) -> None:
+    view()["picked_choice"] = choice_id
+    refresh_view()
+
+
+def surprise_me() -> None:
+    picked = ch.surprise(my_choices())
+    pick_choice(picked["id"] if picked else None)
+
+
+def add_choice(label_el, icon_el) -> None:
+    if ch.add(my_choices(), label_el.value or "", icon_el.value or "✨"):
+        label_el.value = ""
+        choices_changed()
+
+
+def hide_choice(choice_id: int, hidden: bool) -> None:
+    ch.set_hidden(my_choices(), choice_id, hidden)
+    choices_changed()
+
+
+def remove_choice(choice_id: int) -> None:
+    ch.remove(my_choices(), choice_id)
+    if view()["picked_choice"] == choice_id:
+        view()["picked_choice"] = None
+    choices_changed()
+
+
+def set_choice_edit(on: bool) -> None:
+    view()["choice_edit"] = on
+    refresh_view()
+
+
+def start_timer(minutes: int) -> None:
+    view()["timer_len"] = minutes * 60
+    view()["timer_end"] = time.time() + minutes * 60
+    refresh_view()
+
+
+def stop_timer() -> None:
+    view()["timer_end"] = None
+    refresh_view()
+
+
+def timer_tick() -> None:
+    """Refresh a screen that is showing a running timer, unless the person is in the middle of editing."""
+    if view().get("timer_end") and view()["active_tab"] == "schedules" and not view()["routine_edit"] and not view()["choice_edit"]:
+        refresh_view()
+
+
+def render_gentle_timer() -> None:
+    with ui.card().classes(CARD_CLS):
+        ui.label("A gentle timer").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label("Just for you. It never makes a sound.").classes("text-xs text-[#6b645b] mb-2")
+        end, length = view()["timer_end"], view()["timer_len"]
+        if end is None:
+            with ui.row().classes("gap-2 flex-wrap"):
+                for minutes in (5, 10, 15, 30):
+                    ui.button(f"{minutes} minutes", on_click=lambda _, m=minutes: start_timer(m)).props(
+                        "outline dense rounded"
+                    ).mark(f"timer-{minutes}")
+            return
+        left = max(0.0, end - time.time())
+        fraction = left / length if length else 0.0
+        if fraction > 0.5:
+            words = "Plenty of time"
+        elif fraction > 0.2:
+            words = "Some time left"
+        elif fraction > 0:
+            words = "Nearly time"
+        else:
+            words = "That's the time. No rush."
+        ui.linear_progress(value=fraction, show_value=False, size="14px", color="primary").classes("w-full")
+        label = words
+        if my_prefs()["time_numbers"] and left > 0:
+            label += f" · about {max(1, round(left / 60))} min"
+        ui.label(label).classes("text-sm text-[#2b2823] mt-2").mark("timer-words")
+        ui.button("Put it away", on_click=stop_timer).props("flat dense rounded").classes("mt-1")
+
+
+def render_choice_board() -> None:
+    editing = view()["choice_edit"]
+    items = my_choices()
+    shown = items if editing else ch.visible(items)
+    picked = view()["picked_choice"]
+    with ui.card().classes(CARD_CLS):
+        with ui.row().classes("w-full items-center justify-between mb-1 flex-wrap gap-2"):
+            ui.label("What could I do now?").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+            with ui.row().classes("gap-1"):
+                if not editing:
+                    ui.button("Surprise me", on_click=surprise_me).props("outline dense rounded").mark("surprise-me")
+                ui.button(
+                    "Done making changes" if editing else "Make it mine",
+                    on_click=lambda: set_choice_edit(not editing),
+                ).props("flat dense rounded").mark("choices-edit")
+        ui.label("Nothing here is a must. Pick one if you like.").classes("text-xs text-[#6b645b] mb-3")
+        if editing:
+            for c in shown:
+                with ui.row().classes("w-full items-center gap-2 mb-1" + (" opacity-50" if c["hidden"] else "")):
+                    ui.label(f"{c['icon']} {c['label']}").classes("flex-1 text-sm")
+                    ui.button("Show" if c["hidden"] else "Hide", on_click=lambda _, cid=c["id"], h=c["hidden"]: hide_choice(cid, not h)).props("flat dense size=sm rounded")
+                    ui.button("Remove", on_click=lambda _, cid=c["id"]: remove_choice(cid)).props("flat dense size=sm rounded")
+            with ui.row().classes("w-full items-center gap-2 mt-2"):
+                icon = ui.input(value="✨").props("dense outlined").classes("w-16")
+                label = ui.input(placeholder="Add something you like...").props("dense outlined").classes("flex-1")
+                ui.button("Add", on_click=lambda _, a=label, b=icon: add_choice(a, b)).props("unelevated dense rounded")
+        else:
+            with ui.grid().classes("w-full grid-cols-2 md:grid-cols-4 gap-3"):
+                for c in shown:
+                    chosen = picked == c["id"]
+                    with ui.card().mark(f"choice-{c['id']}").classes(
+                        "p-3 rounded-2xl items-center text-center cursor-pointer border "
+                        + ("bg-[#e6efe8] border-[#9ab8a3]" if chosen else "bg-[#f8f4eb] border-[#e2d8c3] hover:bg-[#f2ece0]")
+                    ).on("click", lambda _, cid=c["id"]: pick_choice(None if picked == cid else cid)):
+                        ui.label(c["icon"]).classes("text-3xl")
+                        ui.label(c["label"]).classes("text-sm font-medium mt-1")
+            if picked is not None and any(c["id"] == picked for c in shown):
+                ui.label("That sounds good. Enjoy.").classes("text-sm text-[#3f5a47] mt-3").mark("choice-picked")
+
+
 # --- Together: ideas to agree on and things to talk about ---
 def _everyone() -> list[str]:
     return [m["id"] for m in state["members"]]
@@ -365,6 +607,83 @@ def talk_about_meal(meal_name: str) -> None:
         tg.add_topic(state["together"], my_id(), text)
         persist("together")
     ui.notify("Added to the things to talk about.", type="info")
+
+
+# --- Event previews ---
+def open_event_details(key: str | None) -> None:
+    view()["open_event"] = None if view()["open_event"] == key else key
+    view()["edit_preview"] = False
+    refresh_view()
+
+
+def save_event_preview(key: str, who_el, how_long_el, leave_el, loud_el, note_el) -> None:
+    pv.save(
+        state["previews"], key,
+        who=(who_el.value or "").split(","),
+        how_long=how_long_el.value or "",
+        leave_early=leave_el.value or "",
+        loudness=loud_el.value or "",
+        note=note_el.value or "",
+    )
+    view()["edit_preview"] = False
+    persist("previews")
+    refresh_view()
+
+
+async def upload_event_photo(key: str, e) -> None:
+    data = await e.file.read()
+    ext = pv.sniff_image(data[:16]) if len(data) <= pv.MAX_PHOTO_BYTES else None
+    if ext is None:
+        ui.notify("That doesn't look like a picture I can use (PNG, JPEG or WebP, under 5 MB).", type="warning")
+        return
+    name = pv.new_photo_name(ext)
+    (config.PHOTO_DIR / name).write_bytes(data)
+    old = state["previews"].get(key, {}).get("photo")
+    pv.set_photo(state["previews"], key, name)
+    if old:
+        (config.PHOTO_DIR / old).unlink(missing_ok=True)
+    persist("previews")
+    refresh_view()
+
+
+def render_event_preview(ev: dict) -> None:
+    key = pv.event_key(ev)
+    entry = pv.get(state["previews"], key)
+    editing = view()["edit_preview"]
+    with ui.column().classes("w-full gap-1 py-2 pl-3 border-l-2 border-[#d7c6a5]").mark(f"preview-{key}"):
+        if entry.get("photo"):
+            ui.image(f"/photos/{entry['photo']}").classes("w-full max-w-sm rounded-xl")
+        if not editing:
+            if not pv.has_anything(entry):
+                ui.label("No details yet. Add what to expect so it isn't a surprise.").classes("text-xs text-[#6b645b]")
+            if entry.get("who"):
+                ui.label("Who will be there: " + ", ".join(entry["who"])).classes("text-sm")
+            if entry.get("how_long"):
+                ui.label("How long: " + entry["how_long"]).classes("text-sm")
+            if entry.get("leave_early"):
+                ui.label("Can we leave early? " + entry["leave_early"].capitalize()).classes("text-sm")
+            if entry.get("loudness"):
+                ui.label("How loud: " + entry["loudness"]).classes("text-sm")
+            if entry.get("note"):
+                ui.label(entry["note"]).classes("text-sm text-[#544e44]")
+            ui.button("Add or change details", on_click=lambda: (view().update({"edit_preview": True}), refresh_view())).props(
+                "flat dense size=sm rounded"
+            ).mark("preview-edit")
+        else:
+            who = ui.input("Who will be there (commas between names)", value=", ".join(entry.get("who", []))).props("dense outlined").classes("w-full")
+            how_long = ui.input("How long (like about 1 hour)", value=entry.get("how_long", "")).props("dense outlined").classes("w-full")
+            leave = ui.select(list(pv.LEAVE_EARLY), label="Can we leave early?", value=entry.get("leave_early") or None, clearable=True).classes("w-full")
+            loud = ui.select(list(pv.LOUDNESS), label="How loud?", value=entry.get("loudness") or None, clearable=True).classes("w-full")
+            note = ui.input("Anything else (food, where to sit, a quiet corner)", value=entry.get("note", "")).props("dense outlined").classes("w-full")
+            ui.upload(
+                label="Add a picture of the place",
+                auto_upload=True,
+                max_file_size=pv.MAX_PHOTO_BYTES,
+                on_upload=lambda e, k=key: upload_event_photo(k, e),
+            ).props("accept=image/* flat bordered").classes("w-full max-w-sm")
+            ui.button("Save", on_click=lambda: save_event_preview(key, who, how_long, leave, loud, note)).props(
+                "unelevated dense rounded"
+            ).mark("preview-save")
 
 
 # --- Meals & Groceries ---
@@ -872,6 +1191,16 @@ def render_status_editor(member_id: str) -> None:
 
 
 def render_announcement_board() -> None:
+    if low_demand_today():
+        with ui.card().classes("w-full p-4 rounded-2xl bg-[#ece8f4] border border-[#c9bfe0]"):
+            ui.label("🌿 Low-demand day").classes("font-semibold text-[#3d3556]")
+            ui.label("Nothing is expected today. Routines and to-dos are tucked away until tomorrow.").classes(
+                "text-sm text-[#544e44]"
+            )
+    else:
+        ui.button("Make today a low-demand day", on_click=lambda: set_low_demand(True)).props(
+            "flat dense rounded size=sm"
+        ).mark("low-demand-home")
     todays_events = get_todays_events()
     page = view()["board_page"]
 
@@ -973,6 +1302,19 @@ CARD_CLS = "w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"
 
 
 def render_schedules_view() -> None:
+    if low_demand_today():
+        with ui.card().classes(CARD_CLS):
+            ui.label("🌿 Low-demand day").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+            ui.label("Nothing is expected today. Routines are tucked away until tomorrow.").classes("text-sm text-[#544e44]")
+        render_choice_board()
+        render_gentle_timer()
+        return
+    render_routines_card()
+    render_choice_board()
+    render_gentle_timer()
+
+
+def render_routines_card() -> None:
     editing = view()["routine_edit"]
     all_routines = my_routines()
     shown = all_routines if editing else rt.visible_routines(all_routines)
@@ -1316,6 +1658,8 @@ def render_items_view() -> None:
                             on_click=lambda _, iid=item["id"]: remove_on_hand_item(iid),
                         ).props("flat dense size=sm rounded color=grey")
 
+        elif sub == "todos" and low_demand_today():
+            ui.label("🌿 Low-demand day. To-dos are tucked away until tomorrow.").classes("text-sm text-[#544e44]")
         elif sub == "todos":
             ui.label(
                 "Low-pressure list for projects and appointments—no due dates or overdue alerts."
@@ -1374,6 +1718,113 @@ def render_items_view() -> None:
                     value=item["checked"],
                     on_change=lambda e, it=item: toggle_packing_item(it, e.value),
                 )
+
+
+def render_settings_view() -> None:
+    me = my_id()
+    prefs = my_prefs()
+    with ui.card().classes(CARD_CLS):
+        ui.label("Make it comfortable").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label("These are only for you, on every device you sign in on.").classes("text-xs text-[#6b645b] mb-3")
+        ui.switch(
+            "Less movement", value=prefs["reduced_motion"],
+            on_change=lambda e: set_my_pref("reduced_motion", e.value),
+        ).mark("pref-reduced_motion")
+        ui.switch(
+            "Show minutes on the gentle timer", value=prefs["time_numbers"],
+            on_change=lambda e: set_my_pref("time_numbers", e.value),
+        ).mark("pref-time_numbers")
+        for key, label, options in (
+            ("text_size", "Text size", [("normal", "Normal"), ("large", "Larger"), ("xlarge", "Largest")]),
+            ("contrast", "Contrast", [("normal", "Normal"), ("high", "Stronger")]),
+            ("font", "Letters", [("default", "Usual"), ("easy", "Easier to read")]),
+            ("theme", "Colours", [("garden", "Garden"), ("calm", "Calm and quiet")]),
+        ):
+            ui.label(label).classes("text-xs font-semibold uppercase tracking-wider text-[#6b645b] mt-3 mb-1")
+            with ui.row().classes("gap-2 flex-wrap"):
+                for value, text in options:
+                    ui.button(text, on_click=lambda _, k=key, v=value: (set_my_pref(k, v), refresh_view())).props(
+                        ("unelevated" if prefs[key] == value else "outline") + " dense rounded"
+                    ).mark(f"pref-{key}-{value}")
+
+    with ui.card().classes(CARD_CLS):
+        ui.label("Today").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label(
+            "A low-demand day hides routines and to-dos for everyone until midnight. Anyone can choose it."
+        ).classes("text-xs text-[#6b645b] mb-2")
+        ui.switch(
+            "Make today a low-demand day", value=low_demand_today(),
+            on_change=lambda e: set_low_demand(e.value),
+        ).mark("low-demand-switch")
+
+    with ui.card().classes(CARD_CLS):
+        ui.label("Help someone sign in again").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label(
+            "Clears someone's sign-in so they can pick a new one. You need a password sign-in yourself. "
+            "They will see who did it."
+        ).classes("text-xs text-[#6b645b] mb-2")
+        if auth.credential_kind(me) != "password":
+            ui.label("This needs a password sign-in. Yours uses pictures.").classes("text-sm text-[#6b645b]")
+        else:
+            with ui.row().classes("items-end gap-2 flex-wrap"):
+                who = ui.select(
+                    {m["id"]: m["name"] for m in state["members"] if m["id"] != me},
+                    label="Whose sign-in?",
+                ).classes("w-40")
+                pw = ui.input("Your password", password=True).classes("w-48")
+                ui.button(
+                    "Clear it",
+                    on_click=lambda: ui.notify(reset_someones_signin(who.value, pw.value or "") if who.value else "Choose a person first.", type="info"),
+                ).props("outline rounded dense").mark("reset-go")
+
+
+# --- Thank-you notes ---
+def send_thanks(to_el, text_el) -> None:
+    if not to_el.value:
+        ui.notify("Choose who it is for.", type="info")
+        return
+    if gr.send(state["gratitude"], my_id(), to_el.value, text_el.value or "", today_iso()):
+        text_el.value = ""
+        persist("gratitude")
+        refresh_view()
+        ui.notify("Sent.", type="positive")
+
+
+def delete_thanks(note_id: int) -> None:
+    gr.delete(state["gratitude"], note_id, my_id())
+    persist("gratitude")
+    refresh_view()
+
+
+def render_thanks_card() -> None:
+    me = my_id()
+    data = state["gratitude"]
+    with ui.card().classes(CARD_CLS):
+        ui.label("Thank-you notes").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label("Say what you noticed and appreciated. Nothing is counted.").classes("text-xs text-[#6b645b] mb-3")
+        options = {m["id"]: m["name"] for m in state["members"] if m["id"] != me}
+        options["everyone"] = "Everyone (the whole house sees it)"
+        to = ui.select(options, label="Who is it for?").classes("w-full")
+        text = ui.input(placeholder="Thank you for...").classes("w-full bg-[#efe9dc] rounded-xl")
+        ui.button("Send", on_click=lambda: send_thanks(to, text)).props("unelevated rounded dense").classes("mt-2").mark("thanks-send")
+
+        mine = gr.for_me(data, me)
+        everyone = gr.for_everyone(data)
+        if mine:
+            ui.separator().classes("my-3")
+            ui.label("For you").classes("text-sm font-semibold")
+            for n in mine:
+                with ui.row().classes("items-center gap-2"):
+                    ui.label(f"💌 {member_name(n['by'])}: {n['text']}").classes("text-sm")
+                    ui.button("Remove", on_click=lambda _, nid=n["id"]: delete_thanks(nid)).props("flat dense size=sm rounded")
+        if everyone:
+            ui.separator().classes("my-3")
+            ui.label("For everyone").classes("text-sm font-semibold")
+            for n in everyone[:10]:
+                with ui.row().classes("items-center gap-2"):
+                    ui.label(f"💌 {member_name(n['by'])}: {n['text']}").classes("text-sm")
+                    if me in (n["by"], n["to"]):
+                        ui.button("Remove", on_click=lambda _, nid=n["id"]: delete_thanks(nid)).props("flat dense size=sm rounded")
 
 
 ANSWER_LABELS = {
@@ -1478,6 +1929,8 @@ def render_together_view() -> None:
                     ui.label("✓ " + t["text"] + (f": {t['note']}" if t["note"] else "")).classes("text-sm text-[#3f5a47]")
                     ui.button("Reopen", on_click=lambda _, tid=t["id"]: reopen_topic(tid)).props("flat dense size=sm rounded")
 
+    render_thanks_card()
+
 
 def render_main() -> None:
     with ui.column().classes("w-full max-w-4xl mx-auto p-4 sm:p-6 pb-24 gap-4"):
@@ -1494,6 +1947,8 @@ def render_main() -> None:
             render_schedules_view()
         elif tab == "items":
             render_items_view()
+        elif tab == "settings":
+            render_settings_view()
         elif tab == "together":
             render_together_view()
         elif tab == "calendar":
@@ -1541,6 +1996,7 @@ def render_main() -> None:
                         if ev["all_day"]
                         else ev["start"].strftime("%a %b %d · %I:%M %p").lstrip("0")
                     )
+                    key = pv.event_key(ev)
                     with ui.row().classes(
                         "w-full items-center justify-between py-2.5 border-b border-[#ece5d5]"
                     ):
@@ -1549,31 +2005,49 @@ def render_main() -> None:
                         )
                         with ui.row().classes("items-center gap-2"):
                             ui.label(when_str).classes("text-xs text-[#6b645b]")
+                            has_details = pv.has_anything(pv.get(state["previews"], key))
+                            ui.button(
+                                "What to expect" + (" ✓" if has_details else ""),
+                                on_click=lambda _, k=key: open_event_details(k),
+                            ).props("flat dense size=sm rounded").mark(f"details-{key}")
                             if ev.get("source") == "app" and ev.get("id"):
                                 ui.button(
                                     "✕",
                                     on_click=lambda _, eid=ev["id"]: delete_native_event(eid),
                                 ).props("flat dense rounded color=grey")
+                    if view()["open_event"] == key:
+                        render_event_preview(ev)
 
 
 @ui.page("/")
 def index() -> None:
     me_id = signed_in_member_id(state["members"])
     if me_id is None:
-        render_signin(state["members"])
+        notes = {
+            mid: member_name(by) for mid, by in state["household"].get("resets", {}).items()
+        }
+
+        def new_signin_done(member_id: str) -> None:
+            hld.clear_reset_note(state["household"], member_id)
+            save_section("household", state["household"])
+
+        render_signin(state["members"], notes, new_signin_done)
         return
     me = next(m for m in state["members"] if m["id"] == me_id)
 
     view()["me"] = me_id
+    ui.add_head_html(f"<script>{look_script(pf.css_classes(my_prefs()))}</script>")
     main = ui.refreshable(render_main)
     client = ui.context.client
     _refreshers[client.id] = main.refresh
     client.on_delete(lambda: _refreshers.pop(client.id, None))
     view()["_refresh"] = main.refresh
+    ui.timer(5.0, timer_tick)
 
     with ui.header().classes("bg-transparent text-[#2b2823] px-4 pt-3 pb-0 shadow-none"):
         with ui.row().classes("w-full max-w-4xl mx-auto justify-end items-center gap-2"):
             ui.label(f"{me['avatar']} {me['name']}").classes("text-sm font-medium")
+            ui.button("Settings", on_click=lambda: set_tab("settings")).props("flat dense rounded size=sm")
             ui.button("Switch person", on_click=sign_out).props("flat dense rounded size=sm")
 
     with ui.footer().classes(
@@ -1597,6 +2071,29 @@ async def nightly_backup() -> None:
         await run.io_bound(backup_database, config.DB_PATH, config.BACKUP_DIR, config.BACKUP_KEEP)
     except Exception:
         logging.getLogger("hub").exception("Database backup failed")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        {
+            "name": "Household Hub",
+            "short_name": "Hub",
+            "start_url": "/",
+            "scope": "/",
+            "display": "standalone",
+            "background_color": "#f6f2ea",
+            "theme_color": "#4f6d58",
+            "icons": [
+                {"src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                {"src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                {"src": "/assets/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+            ],
+        },
+        media_type="application/manifest+json",
+    )
 
 
 @app.get("/healthz")
