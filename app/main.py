@@ -9,6 +9,7 @@ from signin import render_signin, signed_in_member_id, sign_out
 import mealprefs as mp
 import routines as rt
 import status as st
+import together as tg
 from backup import backup_database
 from storage import load_section, save_section, session_secret
 
@@ -73,6 +74,7 @@ state = {
     "meals": load_section("meals"),
     "weekly_meals": load_section("weekly_meals"),
     "meal_prefs": load_section("meal_prefs"),
+    "together": load_section("together"),
     "groceries": load_section("groceries"),
     "on_hand": load_section("on_hand"),
     "todos": load_section("todos"),
@@ -83,11 +85,12 @@ state = {
 # What this browser tab is looking at. Kept per connected client so two people using the app at
 # once do not move each other's screens. The household's data stays in `state` and is shared.
 VIEW_DEFAULTS = {
-    "active_tab": "home",  # home | schedules | items | calendar
+    "active_tab": "home",  # home | schedules | items | together | calendar
     "selected_member_id": None,
     "board_page": 0,  # 0 = Today's Plans, 1 = Family Board
     "active_routine": None,  # routine id; None = the first visible one
     "routine_edit": False,
+    "idea_affects": None,  # who a new idea affects; None = everyone
     "me": None,  # set once the page knows who is signed in
     "items_subtab": "meals",  # meals | todos | packing
     "active_packing_list": "Day Trip",
@@ -298,6 +301,70 @@ def routine_set_hidden(routine: dict, hidden: bool) -> None:
     if hidden:
         view()["active_routine"] = None
     routine_changed()
+
+
+# --- Together: ideas to agree on and things to talk about ---
+def _everyone() -> list[str]:
+    return [m["id"] for m in state["members"]]
+
+
+def member_name(member_id: str) -> str:
+    return next((m["name"] for m in state["members"] if m["id"] == member_id), "Someone")
+
+
+def together_changed() -> None:
+    persist("together")
+    refresh_view()
+
+
+def toggle_idea_affects(member_id: str) -> None:
+    chosen = set(view()["idea_affects"] or _everyone())
+    chosen.symmetric_difference_update({member_id})
+    view()["idea_affects"] = sorted(chosen) or None
+    refresh_view()
+
+
+def submit_idea(title_el, details_el) -> None:
+    affects = view()["idea_affects"] or _everyone()
+    if tg.propose(state["together"], my_id(), title_el.value or "", details_el.value or "", affects, _everyone()):
+        title_el.value = ""
+        details_el.value = ""
+        view()["idea_affects"] = None
+        together_changed()
+
+
+def answer_idea(proposal: dict, value: str) -> None:
+    tg.answer(proposal, my_id(), value)
+    together_changed()
+
+
+def withdraw_idea(proposal: dict) -> None:
+    tg.withdraw(proposal, my_id())
+    together_changed()
+
+
+def submit_topic(text_el) -> None:
+    if tg.add_topic(state["together"], my_id(), text_el.value or ""):
+        text_el.value = ""
+        together_changed()
+
+
+def settle_topic(topic_id: int, note_el) -> None:
+    tg.settle_topic(state["together"], topic_id, note_el.value or "")
+    together_changed()
+
+
+def reopen_topic(topic_id: int) -> None:
+    tg.reopen_topic(state["together"], topic_id)
+    together_changed()
+
+
+def talk_about_meal(meal_name: str) -> None:
+    text = f"{meal_name}: someone can't do this one"
+    if not any(t["text"] == text and not t["done"] for t in state["together"]["topics"]):
+        tg.add_topic(state["together"], my_id(), text)
+        persist("together")
+    ui.notify("Added to the things to talk about.", type="info")
 
 
 # --- Meals & Groceries ---
@@ -514,6 +581,10 @@ def render_meal_say(meal: dict) -> None:
         bits.append("⭐ safe for " + ", ".join(names))
     if bits:
         ui.label(" · ".join(bits)).classes("text-xs text-[#6b645b]")
+    if t["no"]:
+        ui.button("Talk about it", on_click=lambda _, n=name: talk_about_meal(n)).props(
+            "flat dense size=sm rounded"
+        ).mark(f"talk-{name.replace(' ', '_')}")
 
 
 def clear_weekly_meals(move_to_check: bool = False) -> None:
@@ -1305,6 +1376,109 @@ def render_items_view() -> None:
                 )
 
 
+ANSWER_LABELS = {
+    "in": "👍 I'm in",
+    "ok": "🙂 I can live with it",
+    "unsure": "🤔 Not sure yet",
+    "no": "✋ Not for me",
+}
+
+
+def render_together_view() -> None:
+    me = my_id()
+    data = state["together"]
+    agenda = tg.agenda(data)
+
+    with ui.card().classes(CARD_CLS):
+        ui.label("Ideas to agree on").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label(
+            "An idea only asks the people it affects. Answers are private: others see how many have answered, not what."
+        ).classes("text-xs text-[#6b645b] mb-3")
+
+        live = [p for p in data["proposals"] if tg.state(p) in ("open", "talk")]
+        if not live:
+            ui.label("No ideas waiting.").classes("text-sm text-[#6b645b] mb-2")
+        for p in live:
+            answered, total = tg.progress(p)
+            mine = p["answers"].get(me)
+            with ui.card().mark(f"idea-{p['id']}").classes(
+                "w-full p-4 rounded-xl border border-[#e5dec9] bg-[#f8f4eb] mb-3"
+            ):
+                ui.label(p["title"]).classes("text-base font-semibold text-[#2b2823]")
+                ui.label(f"from {member_name(p['by'])}").classes("text-xs text-[#6b645b]")
+                if p["details"]:
+                    ui.label(p["details"]).classes("text-sm text-[#544e44] mt-1")
+                affects = ", ".join(member_name(m) for m in p["affects"])
+                ui.label(f"Affects: {affects}").classes("text-xs text-[#6b645b] mt-1")
+                ui.label(f"{answered} of {total} have answered").classes("text-xs text-[#6b645b]")
+                if tg.state(p) == "talk":
+                    ui.label("Let's talk about this one together.").classes("text-xs font-medium text-[#3d3556] mt-1")
+                if me in p["affects"]:
+                    with ui.row().classes("gap-1 flex-wrap mt-2"):
+                        for value, label in ANSWER_LABELS.items():
+                            ui.button(label, on_click=lambda _, pr=p, v=value: answer_idea(pr, v)).props(
+                                ("unelevated" if mine == value else "outline") + " dense size=sm rounded"
+                            ).mark(f"answer-{p['id']}-{value}")
+                else:
+                    ui.label("This one isn't about you, so there's nothing to answer.").classes(
+                        "text-xs text-[#7d7568] mt-2"
+                    )
+                if p["by"] == me:
+                    ui.button("Take this idea back", on_click=lambda _, pr=p: withdraw_idea(pr)).props(
+                        "flat dense size=sm rounded"
+                    ).classes("mt-1")
+
+        ui.separator().classes("my-3")
+        ui.label("Share an idea").classes("text-sm font-semibold text-[#2b2823] mb-1")
+        title = ui.input(placeholder="An idea (like Pizza night on Fridays)...").classes("w-full bg-[#efe9dc] rounded-xl")
+        details = ui.input(placeholder="More about it, if you like...").classes("w-full bg-[#efe9dc] rounded-xl mt-2")
+        ui.label("Who does this affect?").classes("text-xs text-[#6b645b] mt-3 mb-1")
+        chosen = set(view()["idea_affects"] or _everyone())
+        with ui.row().classes("gap-2 flex-wrap mb-3"):
+            for m in state["members"]:
+                ui.button(
+                    f"{m['avatar']} {m['name']}",
+                    on_click=lambda _, mid=m["id"]: toggle_idea_affects(mid),
+                ).props(("unelevated" if m["id"] in chosen else "outline") + " dense rounded").mark(f"affects-{m['id']}")
+        ui.button("Share this idea", on_click=lambda _: submit_idea(title, details)).props("unelevated rounded")
+
+        agreed = [p for p in data["proposals"] if tg.state(p) == "agreed"]
+        if agreed:
+            ui.separator().classes("my-3")
+            ui.label("Agreed").classes("text-sm font-semibold text-[#2b2823] mb-1")
+            for p in reversed(agreed):
+                ui.label(f"✓ {p['title']}").classes("text-sm text-[#3f5a47]")
+
+    with ui.card().classes(CARD_CLS):
+        ui.label("Family meeting").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label("Things to talk about together. Add anything, any time.").classes("text-xs text-[#6b645b] mb-3")
+
+        if not agenda["proposals"] and not agenda["topics"]:
+            ui.label("Nothing on the list.").classes("text-sm text-[#6b645b] mb-2")
+        for p in agenda["proposals"]:
+            ui.label(f"💬 {p['title']} (someone wants to talk about this idea)").classes("text-sm text-[#2b2823] mb-1")
+        for t in agenda["topics"]:
+            with ui.row().classes("w-full items-center gap-2 mb-1"):
+                ui.label(f"💬 {t['text']}").classes("text-sm text-[#2b2823] flex-1")
+                note = ui.input(placeholder="What we decided (optional)").props("dense outlined").classes("w-48")
+                ui.button("We talked about it", on_click=lambda _, tid=t["id"], n=note: settle_topic(tid, n)).props(
+                    "flat dense size=sm rounded"
+                ).mark(f"settle-{t['id']}")
+
+        new_topic = ui.input(placeholder="Something to talk about...").classes("w-full bg-[#efe9dc] rounded-xl mt-2")
+        new_topic.on("keydown.enter", lambda _, el=new_topic: submit_topic(el))
+        ui.button("Add to the list", on_click=lambda _, el=new_topic: submit_topic(el)).props("outline rounded").classes("mt-2")
+
+        done = [t for t in data["topics"] if t["done"]]
+        if done:
+            ui.separator().classes("my-3")
+            ui.label("We talked about").classes("text-sm font-semibold text-[#2b2823] mb-1")
+            for t in reversed(done):
+                with ui.row().classes("items-center gap-2"):
+                    ui.label("✓ " + t["text"] + (f": {t['note']}" if t["note"] else "")).classes("text-sm text-[#3f5a47]")
+                    ui.button("Reopen", on_click=lambda _, tid=t["id"]: reopen_topic(tid)).props("flat dense size=sm rounded")
+
+
 def render_main() -> None:
     with ui.column().classes("w-full max-w-4xl mx-auto p-4 sm:p-6 pb-24 gap-4"):
         render_status_strip()
@@ -1320,6 +1494,8 @@ def render_main() -> None:
             render_schedules_view()
         elif tab == "items":
             render_items_view()
+        elif tab == "together":
+            render_together_view()
         elif tab == "calendar":
             today_iso = datetime.now(ZoneInfo(LOCAL_TZ)).date().isoformat()
             owner_options = ["Household"] + [m["name"] for m in state["members"]]
@@ -1404,10 +1580,11 @@ def index() -> None:
         "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
     ):
         with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
-            ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=lg rounded")
-            ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=lg rounded")
-            ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=lg rounded")
-            ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=lg rounded")
+            ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=md rounded")
+            ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=md rounded")
+            ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=md rounded")
+            ui.button("🤝 Together", on_click=lambda: set_tab("together")).props("flat size=md rounded")
+            ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=md rounded")
 
     main()
 

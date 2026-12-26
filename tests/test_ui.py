@@ -218,3 +218,65 @@ async def test_support_card_shows_to_everyone_and_can_be_taken_down(user: User, 
     await user.should_see("Take my card down")
     await go(user, "Take my card down")
     await other.should_not_see("I need quiet")
+
+
+async def open_together(user: User) -> None:
+    await go(user, "Together", "Ideas to agree on")
+
+
+async def test_an_idea_only_asks_the_people_it_affects_and_answers_stay_private(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)  # Amy
+    await join(brian, "Brian")
+    await open_together(user)
+    await open_together(brian)
+
+    user.find(kind=ui.input, content="An idea").type("Pizza night on Fridays")
+    user.find(marker="affects-m2").click()  # untick Brian: it affects Amy, Merlin, Sylvan
+    await user.should_see("Share this idea")
+    await go(user, "Share this idea")
+    await brian.should_see("Pizza night on Fridays")
+    await brian.should_see("isn't about you")
+    await brian.should_not_see("I'm in")
+    await user.should_see("0 of 3 have answered")
+
+    user.find(marker="answer-1-in").click()
+    await brian.should_see("1 of 3 have answered")
+    await brian.should_not_see("Amy is in")
+
+
+async def test_not_sure_puts_it_on_the_list_to_talk_about_then_agreement_clears_it(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)  # Amy
+    await join(brian, "Brian")
+    await open_together(user)
+    await open_together(brian)
+    user.find(kind=ui.input, content="An idea").type("Screens off at dinner")
+    user.find(marker="affects-m3").click()
+    user.find(marker="affects-m4").click()  # affects Amy and Brian
+    await go(user, "Share this idea")
+    await brian.should_see("Screens off at dinner")
+
+    brian.find(marker="answer-1-unsure").click()
+    await user.should_see("Let's talk about this one together.")
+    await user.should_see("someone wants to talk about this idea")
+
+    brian.find(marker="answer-1-unsure").click()  # takes it back
+    brian.find(marker="answer-1-ok").click()
+    user.find(marker="answer-1-in").click()
+    await user.should_see("✓ Screens off at dinner")
+    await user.should_not_see("someone wants to talk about this idea")
+
+
+async def test_a_vetoed_meal_can_be_put_on_the_family_meeting_list_without_naming_anyone(user: User, create_user: Callable[[], User]):
+    brian = create_user()
+    await join(user)  # Amy
+    await join(brian, "Brian")
+    await open_meals(user)
+    await open_meals(brian)
+    user.find(marker="vote-no-Tacos").click()
+    await brian.should_see("1 person can't do this one")
+    brian.find(marker="talk-Tacos").click()
+    await go(brian, "Together", "Family meeting")
+    await brian.should_see("Tacos: someone can't do this one")
+    await brian.should_not_see("Amy can't")
