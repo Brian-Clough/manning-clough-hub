@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -5,6 +6,7 @@ from nicegui import app, run, ui
 from calendar_sync import fetch_upcoming_events
 import config
 from signin import render_signin, signed_in_member_id, sign_out
+import routines as rt
 from backup import backup_database
 from storage import load_section, save_section, session_secret
 
@@ -66,6 +68,7 @@ state = {
     "announcements": load_section("announcements"),
     "schedules": load_section("schedules"),
     "schedule_progress": load_section("schedule_progress"),
+    "routines": load_section("routines"),
     "calendar_events": load_section("calendar_events"),
     "meals": load_section("meals"),
     "weekly_meals": load_section("weekly_meals"),
@@ -82,8 +85,9 @@ VIEW_DEFAULTS = {
     "active_tab": "home",  # home | schedules | items | calendar
     "selected_member_id": None,
     "board_page": 0,  # 0 = Today's Plans, 1 = Family Board
-    "active_schedule": "Morning",
-    "active_schedule_member": "m3",
+    "active_routine": None,  # routine id; None = the first visible one
+    "routine_edit": False,
+    "me": None,  # set once the page knows who is signed in
     "items_subtab": "meals",  # meals | todos | packing
     "active_packing_list": "Day Trip",
 }
@@ -182,40 +186,89 @@ def add_announcement(input_el) -> None:
     refresh_view()
 
 
-# --- Schedules (Per-Person + Daily Auto-Reset) ---
-def ensure_today_schedule_progress() -> dict:
+# --- Routines: each person's own, and only they can change or tick them ---
+def my_id() -> str:
+    """Who this screen belongs to. Read from this browser tab's own storage, not the session
+    cookie: when one person's change refreshes everyone's screen, the cookie in scope would be
+    the person who acted, and each screen would briefly show their routines."""
+    return view()["me"]
+
+
+def my_routines() -> list[dict]:
+    return rt.mine(state["routines"], my_id(), state["schedules"])
+
+
+def today_progress() -> dict:
     today_str = datetime.now(ZoneInfo(LOCAL_TZ)).date().isoformat()
-    progress = state["schedule_progress"]
-    if progress.get("date") != today_str:
-        state["schedule_progress"] = {"date": today_str, "completed": {}}
+    fresh = rt.new_day(state["schedule_progress"], today_str)
+    if fresh is not state["schedule_progress"]:
+        state["schedule_progress"] = fresh
         persist("schedule_progress")
-    return state["schedule_progress"]
+    return fresh
 
 
-def get_member_completed_steps(member_id: str, sched_name: str) -> list[int]:
-    progress = ensure_today_schedule_progress()
-    return progress["completed"].setdefault(member_id, {}).setdefault(sched_name, [])
-
-
-def toggle_schedule_step(step_id: int) -> None:
-    member_id = view()["active_schedule_member"]
-    sched_name = view()["active_schedule"]
-    done_ids = get_member_completed_steps(member_id, sched_name)
-    if step_id in done_ids:
-        done_ids.remove(step_id)
-    else:
-        done_ids.append(step_id)
-    persist("schedule_progress")
+def routine_changed(*, progress: bool = False) -> None:
+    persist("routines")
+    if progress:
+        persist("schedule_progress")
     refresh_view()
 
 
-def reset_active_schedule() -> None:
-    member_id = view()["active_schedule_member"]
-    sched_name = view()["active_schedule"]
-    progress = ensure_today_schedule_progress()
-    progress["completed"].setdefault(member_id, {})[sched_name] = []
-    persist("schedule_progress")
+def current_routine() -> dict | None:
+    shown = rt.visible_routines(my_routines())
+    wanted = view()["active_routine"]
+    return next((r for r in shown if r["id"] == wanted), shown[0] if shown else None)
+
+
+def routine_do(action, routine: dict, step_id: int, *args) -> None:
+    action(today_progress(), my_id(), routine["id"], step_id, *args)
+    routine_changed(progress=True)
+
+
+def routine_edit_step(routine: dict, step_id: int, **fields) -> None:
+    rt.rename_step(routine, step_id, **fields)
+    routine_changed()
+
+
+def routine_move(routine: dict, step_id: int, direction: int) -> None:
+    rt.move_step(routine, step_id, direction)
+    routine_changed()
+
+
+def routine_hide(routine: dict, step_id: int, hidden: bool) -> None:
+    rt.set_step_hidden(routine, step_id, hidden)
+    routine_changed()
+
+
+def routine_add_step(routine: dict, label_el, icon_el) -> None:
+    if rt.add_step(routine, label_el.value or "", icon_el.value or "✨"):
+        label_el.value = ""
+        routine_changed()
+
+
+def routine_add(name_el) -> None:
+    new = rt.add_routine(my_routines(), name_el.value or "")
+    if new:
+        view()["active_routine"] = new["id"]
+        name_el.value = ""
+        routine_changed()
+
+
+def routine_show(routine_id: int) -> None:
+    view()["active_routine"] = routine_id
     refresh_view()
+
+
+def routine_set_edit(on: bool) -> None:
+    view()["routine_edit"] = on
+    refresh_view()
+
+
+def routine_set_hidden(routine: dict, hidden: bool) -> None:
+    rt.set_routine_hidden(routine, hidden)
+    if hidden:
+        view()["active_routine"] = None
+    routine_changed()
 
 
 # --- Meals & Groceries ---
@@ -743,71 +796,114 @@ def render_announcement_board() -> None:
                     ).props("flat dense rounded color=grey")
 
 
+CARD_CLS = "w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"
+
+
 def render_schedules_view() -> None:
-    ensure_today_schedule_progress()
-    sched_name = view()["active_schedule"]
-    member_id = view()["active_schedule_member"]
-    steps = state["schedules"].get(sched_name, [])
+    editing = view()["routine_edit"]
+    all_routines = my_routines()
+    shown = all_routines if editing else rt.visible_routines(all_routines)
+    routine = current_routine()
+    if editing and routine is None and all_routines:
+        routine = all_routines[0]
 
-    if not any(m["id"] == member_id for m in state["members"]) and state["members"]:
-        member_id = state["members"][0]["id"]
-        view()["active_schedule_member"] = member_id
+    with ui.card().classes(CARD_CLS):
+        with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
+            ui.label("Your routines").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+            if editing:
+                ui.button("Done making changes", on_click=lambda: routine_set_edit(False)).props("unelevated rounded dense")
+            else:
+                ui.button("Make it mine", on_click=lambda: routine_set_edit(True)).props("flat dense rounded")
 
-    done_ids = set(get_member_completed_steps(member_id, sched_name))
+        if not shown:
+            ui.label("Nothing here yet. Tap \"Make it mine\" to add a routine.").classes("text-sm text-[#6b645b]")
+        else:
+            with ui.row().classes("gap-2 flex-wrap mb-4 pb-3 border-b border-[#ece5d5]"):
+                for r in shown:
+                    label = r["name"] + (" (hidden)" if r["hidden"] else "")
+                    ui.button(label, on_click=lambda _, rid=r["id"]: routine_show(rid)).props(
+                        "unelevated rounded" if routine and r["id"] == routine["id"] else "outline rounded"
+                    )
 
-    with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
-        with ui.row().classes("w-full items-center justify-between mb-2"):
-            ui.label("Who is checking off?").classes(
-                "text-xs font-semibold uppercase tracking-wider text-[#6b645b]"
-            )
-            if steps:
-                ui.label(f"{len(done_ids)} / {len(steps)} done").classes(
-                    "text-xs font-semibold text-[#3f5a47] bg-[#e6efe8] px-3 py-1 rounded-full"
-                )
+        if routine is None:
+            pass
+        elif editing:
+            render_routine_editor(routine)
+        else:
+            render_routine_steps(routine)
 
-        with ui.row().classes("gap-2 flex-wrap mb-4"):
-            for m in state["members"]:
-                is_selected = m["id"] == member_id
-                ui.button(
-                    f"{m['avatar']} {m['name']}",
-                    on_click=lambda _, mid=m["id"]: (
-                        view().update({"active_schedule_member": mid}),
-                        refresh_view(),
-                    ),
-                ).props("unelevated rounded" if is_selected else "outline rounded")
+        if editing:
+            with ui.row().classes("w-full items-center gap-2 mt-4 pt-3 border-t border-[#ece5d5]"):
+                new_name = ui.input(placeholder="A new routine (like After dinner)...").classes("flex-1")
+                ui.button("Add routine", on_click=lambda _, el=new_name: routine_add(el)).props("unelevated rounded dense")
 
-        with ui.row().classes(
-            "w-full items-center justify-between mb-5 flex-wrap gap-2 pb-3 border-b border-[#ece5d5]"
-        ):
-            with ui.row().classes("gap-2 flex-wrap"):
-                for name in state["schedules"]:
-                    ui.button(
-                        name,
-                        on_click=lambda _, n=name: (
-                            view().update({"active_schedule": n}),
-                            refresh_view(),
-                        ),
-                    ).props("unelevated rounded" if name == sched_name else "outline rounded")
-            ui.button("Reset Mine", on_click=reset_active_schedule).props("flat dense rounded")
 
-        with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3.5"):
-            for step in steps:
-                is_done = step["id"] in done_ids
-                card_cls = (
-                    "bg-[#e6efe8] border-[#9ab8a3] opacity-85 cursor-pointer p-4 rounded-2xl items-center text-center border transition-all"
-                    if is_done
-                    else "bg-[#f8f4eb] hover:bg-[#f2ece0] border-[#e2d8c3] cursor-pointer p-4 rounded-2xl items-center text-center border transition-all"
-                )
-                with (
-                    ui.card()
-                    .classes(card_cls)
-                    .on("click", lambda _, sid=step["id"]: toggle_schedule_step(sid))
+def render_routine_steps(routine: dict) -> None:
+    progress = today_progress()
+    me = my_id()
+    steps = rt.visible_steps(routine)
+    if not steps:
+        ui.label("No steps in this one.").classes("text-sm text-[#6b645b]")
+        return
+    with ui.grid().classes("w-full grid-cols-2 md:grid-cols-4 gap-3.5"):
+        for step in steps:
+            done = rt.is_done(progress, me, routine["id"], step["id"])
+            skipped = rt.is_skipped(progress, me, routine["id"], step["id"])
+            base = "cursor-pointer p-4 rounded-2xl items-center text-center border transition-all "
+            if done:
+                cls = base + "bg-[#e6efe8] border-[#9ab8a3]"
+            elif skipped:
+                cls = base + "bg-[#f1eee8] border-[#ddd6c8] opacity-70"
+            else:
+                cls = base + "bg-[#f8f4eb] hover:bg-[#f2ece0] border-[#e2d8c3]"
+            with ui.column().classes("gap-1 items-stretch"):
+                with ui.card().mark(f"step-{step['id']}").classes(cls).on(
+                    "click", lambda _, sid=step["id"]: routine_do(rt.toggle_done, routine, sid)
                 ):
                     ui.label(step["icon"]).classes("text-4xl")
                     ui.label(step["label"]).classes("text-base font-semibold mt-2 text-[#2b2823]")
-                    ui.label("Done ✓" if is_done else "Tap when done").classes(
-                        "text-xs text-[#6b645b] mt-0.5"
-                    )
+                    ui.label(
+                        "Done" if done else ("Not today, that's okay" if skipped else "When you're ready")
+                    ).classes("text-xs text-[#6b645b] mt-0.5")
+                ui.button(
+                    "Bring it back" if skipped else "Not today",
+                    on_click=lambda _, sid=step["id"]: routine_do(rt.toggle_skipped, routine, sid),
+                ).props("flat dense rounded size=sm")
+    with ui.row().classes("w-full justify-end mt-4"):
+        ui.button(
+            "Start over",
+            on_click=lambda: (rt.start_over(today_progress(), me, routine["id"]), routine_changed(progress=True)),
+        ).props("flat dense rounded")
+
+
+def render_routine_editor(routine: dict) -> None:
+    ui.label("Change the words, pictures and order however you like. Only you see and change your routines.").classes(
+        "text-xs text-[#6b645b] mb-3"
+    )
+    for step in routine["steps"]:
+        with ui.row().classes("w-full items-center gap-2 mb-2" + (" opacity-50" if step["hidden"] else "")):
+            ui.input(value=step["icon"]).props("dense outlined").classes("w-16").on(
+                "blur", lambda e, sid=step["id"]: routine_edit_step(routine, sid, icon=e.sender.value)
+            )
+            ui.input(value=step["label"]).props("dense outlined").classes("flex-1").on(
+                "blur", lambda e, sid=step["id"]: routine_edit_step(routine, sid, label=e.sender.value)
+            )
+            ui.button("↑", on_click=lambda _, sid=step["id"]: routine_move(routine, sid, -1)).props("flat dense rounded")
+            ui.button("↓", on_click=lambda _, sid=step["id"]: routine_move(routine, sid, 1)).props("flat dense rounded")
+            ui.button(
+                "Show" if step["hidden"] else "Hide",
+                on_click=lambda _, sid=step["id"], h=step["hidden"]: routine_hide(routine, sid, not h),
+            ).props("flat dense rounded")
+    with ui.row().classes("w-full items-center gap-2 mt-3"):
+        new_icon = ui.input(value="✨").props("dense outlined").classes("w-16")
+        new_label = ui.input(placeholder="Add a step...").props("dense outlined").classes("flex-1")
+        ui.button("Add", on_click=lambda _, a=new_label, b=new_icon: routine_add_step(routine, a, b)).props(
+            "unelevated rounded dense"
+        )
+    ui.button(
+        "Show this routine again" if routine["hidden"] else "Hide this whole routine",
+        on_click=lambda: routine_set_hidden(routine, not routine["hidden"]),
+    ).props("flat dense rounded").classes("mt-3")
 
 
 def render_items_view() -> None:
@@ -1181,6 +1277,7 @@ def index() -> None:
         return
     me = next(m for m in state["members"] if m["id"] == me_id)
 
+    view()["me"] = me_id
     main = ui.refreshable(render_main)
     client = ui.context.client
     _refreshers[client.id] = main.refresh
@@ -1205,7 +1302,13 @@ def index() -> None:
 
 
 async def nightly_backup() -> None:
-    await run.io_bound(backup_database, config.DB_PATH, config.BACKUP_DIR, config.BACKUP_KEEP)
+    if not config.BACKUPS_ENABLED:
+        return
+    # A failed backup is logged and retried tomorrow; it must never take the app down.
+    try:
+        await run.io_bound(backup_database, config.DB_PATH, config.BACKUP_DIR, config.BACKUP_KEEP)
+    except Exception:
+        logging.getLogger("hub").exception("Database backup failed")
 
 
 @app.get("/healthz")
