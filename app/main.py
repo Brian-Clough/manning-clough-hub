@@ -1,12 +1,12 @@
 import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from nicegui import app, ui
+from nicegui import app, run, ui
 from calendar_sync import fetch_upcoming_events
-from storage import DEFAULT_HOUSEHOLD_ID, load_section, save_section
+import config
+from storage import load_section, save_section
 
-LOCAL_TZ = "America/Chicago"
-HOUSEHOLD_ID = os.getenv("HOUSEHOLD_ID", DEFAULT_HOUSEHOLD_ID)
+LOCAL_TZ = config.TIMEZONE
 
 os.makedirs("app/assets", exist_ok=True)
 app.add_static_files("/assets", "app/assets")
@@ -44,7 +44,8 @@ ui.add_head_html(
         color: #4f6d58 !important;
       }
     </style>
-    """
+    """,
+    shared=True,
 )
 
 PRESET_STATUSES = [
@@ -57,7 +58,25 @@ PRESET_STATUSES = [
 ]
 
 state = {
-    "household_id": HOUSEHOLD_ID,
+    "calendar_feeds": config.CALENDAR_FEEDS,
+    "events": [],
+    "members": load_section("members"),
+    "announcements": load_section("announcements"),
+    "schedules": load_section("schedules"),
+    "schedule_progress": load_section("schedule_progress"),
+    "calendar_events": load_section("calendar_events"),
+    "meals": load_section("meals"),
+    "weekly_meals": load_section("weekly_meals"),
+    "groceries": load_section("groceries"),
+    "on_hand": load_section("on_hand"),
+    "todos": load_section("todos"),
+    "packing_lists": load_section("packing_lists"),
+}
+
+
+# What this browser tab is looking at. Kept per connected client so two people using the app at
+# once do not move each other's screens. The household's data stays in `state` and is shared.
+VIEW_DEFAULTS = {
     "active_tab": "home",  # home | schedules | items | calendar
     "selected_member_id": None,
     "board_page": 0,  # 0 = Today's Plans, 1 = Family Board
@@ -65,33 +84,47 @@ state = {
     "active_schedule_member": "m3",
     "items_subtab": "meals",  # meals | todos | packing
     "active_packing_list": "Day Trip",
-    "calendar_feeds": [
-        {"owner": "Household", "url": os.getenv("CALENDAR_ICS_URL", "")},
-    ],
-    "events": [],
-    "members": load_section("members", HOUSEHOLD_ID),
-    "announcements": load_section("announcements", HOUSEHOLD_ID),
-    "schedules": load_section("schedules", HOUSEHOLD_ID),
-    "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
-    "calendar_events": load_section("calendar_events", HOUSEHOLD_ID),
-    "meals": load_section("meals", HOUSEHOLD_ID),
-    "weekly_meals": load_section("weekly_meals", HOUSEHOLD_ID),
-    "groceries": load_section("groceries", HOUSEHOLD_ID),
-    "on_hand": load_section("on_hand", HOUSEHOLD_ID),
-    "todos": load_section("todos", HOUSEHOLD_ID),
-    "packing_lists": load_section("packing_lists", HOUSEHOLD_ID),
 }
 
 
+def view() -> dict:
+    store = app.storage.client
+    for key, default in VIEW_DEFAULTS.items():
+        store.setdefault(key, default)
+    return store
+
+
+# One re-render function per connected browser tab, so a change made on one screen shows up on
+# the others without anyone reloading.
+_refreshers: dict[str, object] = {}
+
+
+def refresh_view() -> None:
+    """Re-render only this browser tab (navigation, opening an editor)."""
+    refresh = view().get("_refresh")
+    if refresh:
+        refresh()
+
+
+def refresh_all(exclude_current: bool = False) -> None:
+    """Re-render every connected browser tab, optionally leaving out the one that acted."""
+    current = ui.context.client.id if exclude_current else None
+    for client_id, refresh in list(_refreshers.items()):
+        if client_id != current:
+            refresh()
+
+
 def persist(section_key: str) -> None:
-    save_section(section_key, state[section_key], state["household_id"])
+    """Save a shared section and refresh everyone else's screen (the caller refreshes its own)."""
+    save_section(section_key, state[section_key])
+    refresh_all(exclude_current=True)
 
 
-def refresh_calendar() -> None:
-    state["events"] = fetch_upcoming_events(
-        state["calendar_feeds"], days_ahead=7, local_tz_name=LOCAL_TZ
+async def refresh_calendar() -> None:
+    state["events"] = await run.io_bound(
+        fetch_upcoming_events, state["calendar_feeds"], 7, LOCAL_TZ
     )
-    render_main.refresh()
+    refresh_all()
 
 
 def get_todays_events() -> list[dict]:
@@ -108,23 +141,23 @@ def format_event_time(ev: dict) -> str:
 
 
 def set_tab(tab_name: str) -> None:
-    state["active_tab"] = tab_name
-    state["selected_member_id"] = None
-    render_main.refresh()
+    view()["active_tab"] = tab_name
+    view()["selected_member_id"] = None
+    refresh_view()
 
 
 # --- Status & Announcements ---
 def open_status_editor(member_id: str | None) -> None:
-    state["selected_member_id"] = member_id
-    render_main.refresh()
+    view()["selected_member_id"] = member_id
+    refresh_view()
 
 
 def apply_status(member: dict, icon: str, label: str) -> None:
     member["icon"] = icon
     member["status"] = label
-    state["selected_member_id"] = None
+    view()["selected_member_id"] = None
     persist("members")
-    render_main.refresh()
+    refresh_view()
 
 
 def add_custom_status(member: dict, input_el) -> None:
@@ -142,9 +175,9 @@ def add_announcement(input_el) -> None:
         return
     state["announcements"].insert(0, {"author": "Family", "text": text})
     input_el.value = ""
-    state["board_page"] = 1
+    view()["board_page"] = 1
     persist("announcements")
-    render_main.refresh()
+    refresh_view()
 
 
 # --- Schedules (Per-Person + Daily Auto-Reset) ---
@@ -163,24 +196,24 @@ def get_member_completed_steps(member_id: str, sched_name: str) -> list[int]:
 
 
 def toggle_schedule_step(step_id: int) -> None:
-    member_id = state["active_schedule_member"]
-    sched_name = state["active_schedule"]
+    member_id = view()["active_schedule_member"]
+    sched_name = view()["active_schedule"]
     done_ids = get_member_completed_steps(member_id, sched_name)
     if step_id in done_ids:
         done_ids.remove(step_id)
     else:
         done_ids.append(step_id)
     persist("schedule_progress")
-    render_main.refresh()
+    refresh_view()
 
 
 def reset_active_schedule() -> None:
-    member_id = state["active_schedule_member"]
-    sched_name = state["active_schedule"]
+    member_id = view()["active_schedule_member"]
+    sched_name = view()["active_schedule"]
     progress = ensure_today_schedule_progress()
     progress["completed"].setdefault(member_id, {})[sched_name] = []
     persist("schedule_progress")
-    render_main.refresh()
+    refresh_view()
 
 
 # --- Meals & Groceries ---
@@ -245,25 +278,25 @@ def add_on_hand_from_ui(name_el, loc_el, note_el, soon_val: bool) -> None:
     add_on_hand_item(name, loc_el.value or "Fridge", note_el.value or "", soon_val)
     name_el.value = ""
     note_el.value = ""
-    render_main.refresh()
+    refresh_view()
 
 
 def toggle_on_hand_use_soon(entry: dict) -> None:
     entry["use_soon"] = not bool(entry.get("use_soon"))
     persist("on_hand")
-    render_main.refresh()
+    refresh_view()
 
 
 def remove_on_hand_item(item_id: int) -> None:
     state["on_hand"] = [x for x in state["on_hand"] if x.get("id") != item_id]
     persist("on_hand")
-    render_main.refresh()
+    refresh_view()
 
 
 def clear_all_on_hand() -> None:
     state["on_hand"] = []
     persist("on_hand")
-    render_main.refresh()
+    refresh_view()
 
 
 def add_meal_ingredients(meal: dict) -> None:
@@ -307,7 +340,7 @@ def add_meal_ingredients(meal: dict) -> None:
     if nudges:
         msg += f" · Check first: {', '.join(nudges)}"
     ui.notify(msg)
-    render_main.refresh()
+    refresh_view()
 
 
 def add_meal_card(name_el, ingredients_el, ref_el=None) -> None:
@@ -327,7 +360,7 @@ def add_meal_card(name_el, ingredients_el, ref_el=None) -> None:
     if ref_el is not None:
         ref_el.value = ""
     persist("meals")
-    render_main.refresh()
+    refresh_view()
 
 
 def toggle_weekly_meal(meal_name: str) -> None:
@@ -350,7 +383,7 @@ def toggle_weekly_meal(meal_name: str) -> None:
     else:
         state["weekly_meals"].append(meal_name)
     persist("weekly_meals")
-    render_main.refresh()
+    refresh_view()
 
 
 def clear_weekly_meals(move_to_check: bool = False) -> None:
@@ -369,7 +402,7 @@ def clear_weekly_meals(move_to_check: bool = False) -> None:
                 )
     state["weekly_meals"] = []
     persist("weekly_meals")
-    render_main.refresh()
+    refresh_view()
 
 
 def add_grocery_item(input_el, aisle: str = "Basics") -> None:
@@ -388,7 +421,7 @@ def add_grocery_item(input_el, aisle: str = "Basics") -> None:
         )
     input_el.value = ""
     persist("groceries")
-    render_main.refresh()
+    refresh_view()
 
 
 def add_quick_side(side_name: str) -> None:
@@ -403,7 +436,7 @@ def add_quick_side(side_name: str) -> None:
             {"item": side_name, "aisle": "Sides / Veggies", "checked": False, "sources": []}
         )
     persist("groceries")
-    render_main.refresh()
+    refresh_view()
 
 
 def toggle_grocery_item(entry: dict, checked: bool) -> None:
@@ -424,13 +457,13 @@ def clear_checked_groceries(move_to_check: bool = False) -> None:
                 add_on_hand_item(g["item"], location="Fridge", note=note_txt, use_soon=False)
     state["groceries"] = [g for g in state["groceries"] if not g["checked"]]
     persist("groceries")
-    render_main.refresh()
+    refresh_view()
 
 
 def clear_all_groceries() -> None:
     state["groceries"] = []
     persist("groceries")
-    render_main.refresh()
+    refresh_view()
 
 
 # --- To-Dos & Packing ---
@@ -444,7 +477,7 @@ def add_todo_item(text_el, note_el) -> None:
     text_el.value = ""
     note_el.value = ""
     persist("todos")
-    render_main.refresh()
+    refresh_view()
 
 
 def toggle_todo_item(todo: dict, checked: bool) -> None:
@@ -461,7 +494,7 @@ def reset_packing_list(name: str) -> None:
     for item in state["packing_lists"].get(name, []):
         item["checked"] = False
     persist("packing_lists")
-    render_main.refresh()
+    refresh_view()
 
 
 def add_packing_item(name: str, input_el) -> None:
@@ -471,7 +504,7 @@ def add_packing_item(name: str, input_el) -> None:
     state["packing_lists"].setdefault(name, []).append({"label": label, "checked": False})
     input_el.value = ""
     persist("packing_lists")
-    render_main.refresh()
+    refresh_view()
 
 
 # --- Calendar syncing helpers ---
@@ -537,20 +570,20 @@ def add_native_event(title_el, date_el, time_el, all_day_val: bool, owner_val: s
     state["calendar_events"].append(new_ev)
     title_el.value = ""
     persist("calendar_events")
-    render_main.refresh()
+    refresh_view()
 
 
 def delete_native_event(event_id: str) -> None:
     state["calendar_events"] = [e for e in state["calendar_events"] if e.get("id") != event_id]
     persist("calendar_events")
-    render_main.refresh()
+    refresh_view()
 
 
 # --- Renderers ---
 def render_status_strip() -> None:
     with ui.row().classes("w-full gap-3 overflow-x-auto pb-1"):
         for m in state["members"]:
-            is_selected = state["selected_member_id"] == m["id"]
+            is_selected = view()["selected_member_id"] == m["id"]
             ring_cls = "ring-2 ring-[#4f6d58]" if is_selected else ""
             with (
                 ui.card()
@@ -571,7 +604,7 @@ def render_status_strip() -> None:
 def render_status_editor(member_id: str) -> None:
     member = next((m for m in state["members"] if m["id"] == member_id), None)
     if not member:
-        state["selected_member_id"] = None
+        view()["selected_member_id"] = None
         return
 
     with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
@@ -612,18 +645,18 @@ def render_status_editor(member_id: str) -> None:
 
 def render_announcement_board() -> None:
     todays_events = get_todays_events()
-    page = state["board_page"]
+    page = view()["board_page"]
 
     with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
         with ui.row().classes("w-full items-center justify-between mb-4 flex-wrap gap-2"):
             with ui.row().classes("gap-2"):
                 ui.button(
                     f"Today's Plans ({len(todays_events)})",
-                    on_click=lambda: (state.update({"board_page": 0}), render_main.refresh()),
+                    on_click=lambda: (view().update({"board_page": 0}), refresh_view()),
                 ).props("unelevated rounded" if page == 0 else "outline rounded")
                 ui.button(
                     f"Family Board ({len(state['announcements'])})",
-                    on_click=lambda: (state.update({"board_page": 1}), render_main.refresh()),
+                    on_click=lambda: (view().update({"board_page": 1}), refresh_view()),
                 ).props("unelevated rounded" if page == 1 else "outline rounded")
             ui.button("Sync", on_click=refresh_calendar).props("flat dense rounded")
 
@@ -665,8 +698,8 @@ def render_announcement_board() -> None:
                         ui.button(
                             "Edit",
                             on_click=lambda: (
-                                state.update({"active_tab": "items", "items_subtab": "meals"}),
-                                render_main.refresh(),
+                                view().update({"active_tab": "items", "items_subtab": "meals"}),
+                                refresh_view(),
                             ),
                         ).props("flat dense size=sm rounded")
                     ui.label(" · ".join(state["weekly_meals"])).classes(
@@ -703,20 +736,20 @@ def render_announcement_board() -> None:
                         on_click=lambda _, i=idx: (
                             state["announcements"].pop(i),
                             persist("announcements"),
-                            render_main.refresh(),
+                            refresh_view(),
                         ),
                     ).props("flat dense rounded color=grey")
 
 
 def render_schedules_view() -> None:
     ensure_today_schedule_progress()
-    sched_name = state["active_schedule"]
-    member_id = state["active_schedule_member"]
+    sched_name = view()["active_schedule"]
+    member_id = view()["active_schedule_member"]
     steps = state["schedules"].get(sched_name, [])
 
     if not any(m["id"] == member_id for m in state["members"]) and state["members"]:
         member_id = state["members"][0]["id"]
-        state["active_schedule_member"] = member_id
+        view()["active_schedule_member"] = member_id
 
     done_ids = set(get_member_completed_steps(member_id, sched_name))
 
@@ -736,8 +769,8 @@ def render_schedules_view() -> None:
                 ui.button(
                     f"{m['avatar']} {m['name']}",
                     on_click=lambda _, mid=m["id"]: (
-                        state.update({"active_schedule_member": mid}),
-                        render_main.refresh(),
+                        view().update({"active_schedule_member": mid}),
+                        refresh_view(),
                     ),
                 ).props("unelevated rounded" if is_selected else "outline rounded")
 
@@ -749,8 +782,8 @@ def render_schedules_view() -> None:
                     ui.button(
                         name,
                         on_click=lambda _, n=name: (
-                            state.update({"active_schedule": n}),
-                            render_main.refresh(),
+                            view().update({"active_schedule": n}),
+                            refresh_view(),
                         ),
                     ).props("unelevated rounded" if name == sched_name else "outline rounded")
             ui.button("Reset Mine", on_click=reset_active_schedule).props("flat dense rounded")
@@ -776,7 +809,7 @@ def render_schedules_view() -> None:
 
 
 def render_items_view() -> None:
-    sub = state["items_subtab"]
+    sub = view()["items_subtab"]
 
     with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
         with ui.row().classes("gap-2 mb-5 flex-wrap pb-3 border-b border-[#ece5d5]"):
@@ -787,7 +820,7 @@ def render_items_view() -> None:
             ]:
                 ui.button(
                     label,
-                    on_click=lambda _, k=key: (state.update({"items_subtab": k}), render_main.refresh()),
+                    on_click=lambda _, k=key: (view().update({"items_subtab": k}), refresh_view()),
                 ).props("unelevated rounded" if sub == key else "outline rounded")
 
         if sub == "meals":
@@ -1031,15 +1064,15 @@ def render_items_view() -> None:
                         ui.label(todo["note"]).classes("text-xs text-[#6b645b]")
 
         elif sub == "packing":
-            pack_name = state["active_packing_list"]
+            pack_name = view()["active_packing_list"]
             with ui.row().classes("w-full items-center justify-between mb-3 flex-wrap gap-2"):
                 with ui.row().classes("gap-2 flex-wrap"):
                     for name in state["packing_lists"]:
                         ui.button(
                             name,
                             on_click=lambda _, n=name: (
-                                state.update({"active_packing_list": n}),
-                                render_main.refresh(),
+                                view().update({"active_packing_list": n}),
+                                refresh_view(),
                             ),
                         ).props("unelevated rounded" if name == pack_name else "outline rounded")
                 ui.button("Uncheck All", on_click=lambda _, n=pack_name: reset_packing_list(n)).props(
@@ -1063,16 +1096,15 @@ def render_items_view() -> None:
                 )
 
 
-@ui.refreshable
 def render_main() -> None:
     with ui.column().classes("w-full max-w-4xl mx-auto p-4 sm:p-6 pb-24 gap-4"):
         render_status_strip()
 
-        if state["selected_member_id"]:
-            render_status_editor(state["selected_member_id"])
+        if view()["selected_member_id"]:
+            render_status_editor(view()["selected_member_id"])
             return
 
-        tab = state["active_tab"]
+        tab = view()["active_tab"]
         if tab == "home":
             render_announcement_board()
         elif tab == "schedules":
@@ -1139,19 +1171,28 @@ def render_main() -> None:
                                 ).props("flat dense rounded color=grey")
 
 
-with ui.footer().classes(
-    "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
-):
-    with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
-        ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=lg rounded")
-        ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=lg rounded")
-        ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=lg rounded")
-        ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=lg rounded")
+@ui.page("/")
+def index() -> None:
+    main = ui.refreshable(render_main)
+    client = ui.context.client
+    _refreshers[client.id] = main.refresh
+    client.on_delete(lambda: _refreshers.pop(client.id, None))
+    view()["_refresh"] = main.refresh
+
+    with ui.footer().classes(
+        "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
+    ):
+        with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
+            ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=lg rounded")
+            ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=lg rounded")
+            ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=lg rounded")
+            ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=lg rounded")
+
+    main()
 
 
-state["events"] = fetch_upcoming_events(
-    state["calendar_feeds"], days_ahead=7, local_tz_name=LOCAL_TZ
-)
-ui.timer(900.0, refresh_calendar)
-render_main()
-ui.run(title="Household Hub", port=8080, reload=True)
+app.on_startup(refresh_calendar)
+app.timer(900.0, refresh_calendar)
+
+if __name__ in {"__main__", "__mp_main__"}:
+    ui.run(title="Household Hub", port=config.PORT, reload=config.DEV)
