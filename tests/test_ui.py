@@ -178,30 +178,22 @@ async def test_safe_foods_are_named_so_the_cook_knows(user: User, create_user: C
     await other.should_see("safe for Amy")
 
 
-async def test_status_is_private_until_shared_and_only_you_can_change_yours(user: User, create_user: Callable[[], User]):
+async def test_everyone_sees_statuses_and_only_you_can_change_yours(user: User, create_user: Callable[[], User]):
     other = create_user()
     await join(user)  # Amy
     await join(other, "Brian")
-    # Merlin's and Sylvan's seeded statuses are private: Brian sees names, not their feelings
-    await other.should_not_see("High Energy")
-    await other.should_not_see("Happy / Sillies")
-    await user.should_see("Only you can see this")
+    # Seeded statuses are visible to everyone
+    await other.should_see("Happy / Sillies")
 
     # Brian cannot open Amy's editor
     other.find(marker="person-m1").click()
     await other.should_not_see("How are you feeling?")
 
-    # Amy picks a status while private: Brian still can't see it
+    # Amy changes her own status and Brian sees it live
     user.find(marker="person-m1").click()
-    await user.should_see("Only you see this unless you choose to show it.")
+    await user.should_see("Only you can change it.")
     user.find(marker="preset-Low Battery").click()
     await user.should_see("Low Battery")
-    await other.should_not_see("Low Battery")
-
-    # Amy shares it: now Brian sees it, live
-    user.find(marker="person-m1").click()
-    await user.should_see("Show others")
-    user.find(kind=ui.switch, content="Show others").click()
     await other.should_see("Low Battery")
 
 

@@ -1,41 +1,27 @@
 import status as st
 
-AMY = {"id": "m1", "icon": "🌿", "status": "Calm / Steady", "status_shared": False, "support": None}
+AMY = {"id": "m1", "icon": "🌿", "status": "Calm / Steady", "support": None}
 
 
 def member(**over):
     return {**AMY, **over}
 
 
-def test_your_own_status_is_always_visible_to_you_and_flagged_private():
-    seen = st.what_viewer_sees("m1", member())
-    assert seen["status"] == ("🌿", "Calm / Steady") and seen["private_note"]
+def test_everyone_sees_everyones_status():
+    for viewer in ("m1", "m2"):
+        assert st.what_viewer_sees(viewer, member())["status"] == ("🌿", "Calm / Steady")
 
 
-def test_others_see_nothing_until_it_is_shared():
-    assert st.what_viewer_sees("m2", member())["status"] is None
-    assert st.what_viewer_sees("m2", member(status_shared=True))["status"] == ("🌿", "Calm / Steady")
-    assert not st.what_viewer_sees("m1", member(status_shared=True))["private_note"]
-
-
-def test_members_saved_before_this_feature_default_to_private():
-    old = {"id": "m1", "icon": "🌿", "status": "Calm / Steady"}  # no status_shared key
-    assert st.what_viewer_sees("m2", old)["status"] is None
-
-
-def test_set_status_and_share_toggle():
+def test_set_status():
     m = member()
-    st.set_status(m, "🔋", "Low Battery", shared=True)
-    assert (m["icon"], m["status"], m["status_shared"]) == ("🔋", "Low Battery", True)
-    st.share_status(m, False)
-    assert m["status_shared"] is False
+    st.set_status(m, "🔋", "Low Battery")
+    assert (m["icon"], m["status"]) == ("🔋", "Low Battery")
 
 
-def test_support_card_is_seen_by_everyone_even_if_status_is_private():
+def test_support_card_is_seen_by_everyone_until_taken_down():
     m = member()
     assert st.raise_card(m, "quiet")
-    seen = st.what_viewer_sees("m2", m)
-    assert seen["card"]["title"] == "I need quiet" and seen["status"] is None
+    assert st.what_viewer_sees("m2", m)["card"]["title"] == "I need quiet"
     st.take_down_card(m)
     assert st.what_viewer_sees("m2", m)["card"] is None
 
