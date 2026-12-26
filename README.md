@@ -6,6 +6,7 @@ Everyone has their own sign-in. The app shows nothing until someone picks who th
 
 ## What is in it
 
+- **Look**: soft hand-drawn icons for tabs, people, feelings, support cards, routine steps and the "What could I do now?" menu (`app/icons.py`). An emoji with no drawing, such as one a person types, shows as the emoji.
 - **Home**: announcements, and everyone's cards. Everyone sees how everyone feels, but only you can change your own. One tap puts up a support card (*I need quiet*, *Words are hard right now*, and others).
 - **Schedules**: your own routines, which only you can see, change and tick (rename, reorder, hide, *Not today*). A menu of things you could do now, with *Surprise me*. A gentle timer that shows words and a bar, never a sound.
 - **Items**: meals (everyone votes; *Can't do this one* is a veto; *Safe for me* marks foods you always eat), groceries, to-dos, packing lists.

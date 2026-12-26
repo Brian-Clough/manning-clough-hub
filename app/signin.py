@@ -3,6 +3,8 @@
 from nicegui import app, ui
 
 import auth
+from glyphs import show_face
+import icons
 
 CARD = "w-full max-w-md mx-auto p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"
 
@@ -58,8 +60,8 @@ def render_signin(members: list[dict], reset_notes: dict | None = None, on_new_s
             ui.label("Who's using this?").classes("font-serif-title text-2xl font-bold text-center w-full mt-6")
             with ui.row().classes("w-full justify-center gap-3 flex-wrap"):
                 for m in members:
-                    ui.button(f"{m['avatar']}  {m['name']}", on_click=lambda _, mem=m: open_person(mem)).props(
-                        "unelevated rounded size=lg"
+                    ui.button(m["name"], on_click=lambda _, mem=m: open_person(mem)).props(
+                        f'flat rounded size=lg no-caps text-color=dark icon="img:/icons/{icons.face_key(m) or "smile"}.svg"'
                     ).classes(f"border {m['color']} text-[#2b2823] font-serif-title")
 
     def open_person(member: dict) -> None:
@@ -72,7 +74,9 @@ def render_signin(members: list[dict], reset_notes: dict | None = None, on_new_s
             enter_password(member)
 
     def header(member: dict, text: str) -> None:
-        ui.label(f"{member['avatar']} {member['name']}").classes("font-serif-title text-2xl font-bold")
+        with ui.row().classes("items-center gap-2"):
+            show_face(member, 40)
+            ui.label(member["name"]).classes("font-serif-title text-2xl font-bold")
         ui.label(text).classes("text-sm text-[#6b645b]")
 
     def back_button() -> None:
