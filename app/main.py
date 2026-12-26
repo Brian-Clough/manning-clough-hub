@@ -3,10 +3,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from nicegui import app, ui
 from calendar_sync import fetch_upcoming_events
-from storage import DEFAULT_HOUSEHOLD_ID, load_section, save_section
+import config
+from storage import load_section, save_section
 
-LOCAL_TZ = "America/Chicago"
-HOUSEHOLD_ID = os.getenv("HOUSEHOLD_ID", DEFAULT_HOUSEHOLD_ID)
+LOCAL_TZ = config.TIMEZONE
 
 os.makedirs("app/assets", exist_ok=True)
 app.add_static_files("/assets", "app/assets")
@@ -57,7 +57,6 @@ PRESET_STATUSES = [
 ]
 
 state = {
-    "household_id": HOUSEHOLD_ID,
     "active_tab": "home",  # home | schedules | items | calendar
     "selected_member_id": None,
     "board_page": 0,  # 0 = Today's Plans, 1 = Family Board
@@ -65,26 +64,24 @@ state = {
     "active_schedule_member": "m3",
     "items_subtab": "meals",  # meals | todos | packing
     "active_packing_list": "Day Trip",
-    "calendar_feeds": [
-        {"owner": "Household", "url": os.getenv("CALENDAR_ICS_URL", "")},
-    ],
+    "calendar_feeds": config.CALENDAR_FEEDS,
     "events": [],
-    "members": load_section("members", HOUSEHOLD_ID),
-    "announcements": load_section("announcements", HOUSEHOLD_ID),
-    "schedules": load_section("schedules", HOUSEHOLD_ID),
-    "schedule_progress": load_section("schedule_progress", HOUSEHOLD_ID),
-    "calendar_events": load_section("calendar_events", HOUSEHOLD_ID),
-    "meals": load_section("meals", HOUSEHOLD_ID),
-    "weekly_meals": load_section("weekly_meals", HOUSEHOLD_ID),
-    "groceries": load_section("groceries", HOUSEHOLD_ID),
-    "on_hand": load_section("on_hand", HOUSEHOLD_ID),
-    "todos": load_section("todos", HOUSEHOLD_ID),
-    "packing_lists": load_section("packing_lists", HOUSEHOLD_ID),
+    "members": load_section("members"),
+    "announcements": load_section("announcements"),
+    "schedules": load_section("schedules"),
+    "schedule_progress": load_section("schedule_progress"),
+    "calendar_events": load_section("calendar_events"),
+    "meals": load_section("meals"),
+    "weekly_meals": load_section("weekly_meals"),
+    "groceries": load_section("groceries"),
+    "on_hand": load_section("on_hand"),
+    "todos": load_section("todos"),
+    "packing_lists": load_section("packing_lists"),
 }
 
 
 def persist(section_key: str) -> None:
-    save_section(section_key, state[section_key], state["household_id"])
+    save_section(section_key, state[section_key])
 
 
 def refresh_calendar() -> None:
@@ -1154,4 +1151,4 @@ state["events"] = fetch_upcoming_events(
 )
 ui.timer(900.0, refresh_calendar)
 render_main()
-ui.run(title="Household Hub", port=8080, reload=True)
+ui.run(title="Household Hub", port=config.PORT, reload=config.DEV)
