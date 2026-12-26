@@ -11,6 +11,42 @@ HOUSEHOLD_ID = os.getenv("HOUSEHOLD_ID", DEFAULT_HOUSEHOLD_ID)
 os.makedirs("app/assets", exist_ok=True)
 app.add_static_files("/assets", "app/assets")
 
+ui.add_head_html(
+    """
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      :root {
+        --q-primary: #4f6d58;
+        --q-secondary: #8c6d46;
+        --q-accent: #b86b4b;
+      }
+      body {
+        background-color: #f6f2ea;
+        background-image: radial-gradient(rgba(110, 98, 78, 0.06) 1px, transparent 0);
+        background-size: 22px 22px;
+        color: #2b2823;
+        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      h1, h2, h3, .font-serif-title {
+        font-family: 'Lora', Georgia, serif;
+      }
+      .q-card {
+        box-shadow: 0 2px 6px rgba(72, 61, 44, 0.05);
+      }
+      .q-field--outlined .q-field__control {
+        border-radius: 12px;
+        background: #fcfaf5;
+      }
+      .q-checkbox__inner--truthy {
+        color: #4f6d58 !important;
+      }
+    </style>
+    """
+)
+
 PRESET_STATUSES = [
     {"icon": "🌿", "label": "Calm / Steady"},
     {"icon": "🔋", "label": "Low Battery"},
@@ -514,20 +550,22 @@ def delete_native_event(event_id: str) -> None:
 def render_status_strip() -> None:
     with ui.row().classes("w-full gap-3 overflow-x-auto pb-1"):
         for m in state["members"]:
+            is_selected = state["selected_member_id"] == m["id"]
+            ring_cls = "ring-2 ring-[#4f6d58]" if is_selected else ""
             with (
                 ui.card()
                 .classes(
-                    f"flex-1 min-w-[130px] p-3 border-2 {m['color']} cursor-pointer "
-                    "hover:shadow-sm transition-shadow items-center text-center"
+                    f"flex-1 min-w-[136px] p-3.5 rounded-2xl border {m['color']} {ring_cls} "
+                    "cursor-pointer transition-all hover:brightness-[0.99] items-center text-center"
                 )
                 .on("click", lambda _, mid=m["id"]: open_status_editor(mid))
             ):
                 with ui.row().classes("items-center justify-center gap-2"):
-                    ui.label(m["avatar"]).classes("text-2xl")
-                    ui.label(m["name"]).classes("font-semibold text-base text-slate-800")
-                with ui.row().classes("items-center justify-center gap-1 mt-1"):
-                    ui.label(m["icon"]).classes("text-xl")
-                    ui.label(m["status"]).classes("text-xs font-medium text-slate-700")
+                    ui.label(m["avatar"]).classes("text-2xl leading-none")
+                    ui.label(m["name"]).classes("font-serif-title font-semibold text-base text-[#2b2823]")
+                with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
+                    ui.label(m["icon"]).classes("text-lg leading-none")
+                    ui.label(m["status"]).classes("text-xs font-medium text-[#544e44]")
 
 
 def render_status_editor(member_id: str) -> None:
@@ -536,21 +574,23 @@ def render_status_editor(member_id: str) -> None:
         state["selected_member_id"] = None
         return
 
-    with ui.card().classes("w-full p-5 border border-slate-200"):
-        with ui.row().classes("w-full items-center justify-between mb-3"):
-            with ui.row().classes("items-center gap-2"):
+    with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
+        with ui.row().classes("w-full items-center justify-between mb-4"):
+            with ui.row().classes("items-center gap-2.5"):
                 ui.label(member["avatar"]).classes("text-3xl")
-                ui.label(f"How is {member['name']} feeling?").classes("text-xl font-bold")
-            ui.button("Done", on_click=lambda: open_status_editor(None)).props("flat")
+                ui.label(f"How is {member['name']} feeling?").classes(
+                    "font-serif-title text-xl font-bold text-[#2b2823]"
+                )
+            ui.button("Done", on_click=lambda: open_status_editor(None)).props("flat rounded")
 
         all_options = PRESET_STATUSES + member["custom_statuses"]
         with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-3 gap-3 mb-4"):
             for opt in all_options:
                 is_current = member["status"] == opt["label"]
                 btn_cls = (
-                    "p-4 items-center text-center border-2 border-slate-700 bg-slate-100 cursor-pointer"
+                    "p-4 rounded-xl items-center text-center border border-[#7c9884] bg-[#e6efe8] cursor-pointer"
                     if is_current
-                    else "p-4 items-center text-center border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                    else "p-4 rounded-xl items-center text-center bg-[#fcfaf5] border border-[#e5dec9] hover:bg-[#f2ece0] cursor-pointer transition-colors"
                 )
                 with (
                     ui.card()
@@ -558,51 +598,69 @@ def render_status_editor(member_id: str) -> None:
                     .on("click", lambda _, m=member, o=opt: apply_status(m, o["icon"], o["label"]))
                 ):
                     ui.label(opt["icon"]).classes("text-3xl")
-                    ui.label(opt["label"]).classes("text-sm font-medium mt-1")
+                    ui.label(opt["label"]).classes("text-sm font-medium text-[#2b2823] mt-1.5")
 
         with ui.row().classes("w-full items-center gap-2 mt-2"):
-            custom_in = ui.input(placeholder="Or type your own status...").classes("flex-grow")
+            custom_in = ui.input(placeholder="Or type your own status...").classes(
+                "flex-grow bg-[#efe9dc] rounded-xl"
+            )
             custom_in.on("keydown.enter", lambda _, m=member, el=custom_in: add_custom_status(m, el))
-            ui.button("Save", on_click=lambda _, m=member, el=custom_in: add_custom_status(m, el))
+            ui.button("Save", on_click=lambda _, m=member, el=custom_in: add_custom_status(m, el)).props(
+                "unelevated rounded"
+            )
 
 
 def render_announcement_board() -> None:
     todays_events = get_todays_events()
     page = state["board_page"]
 
-    with ui.card().classes("w-full p-5 bg-slate-50/70 border border-slate-200"):
-        with ui.row().classes("w-full items-center justify-between mb-3"):
+    with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
+        with ui.row().classes("w-full items-center justify-between mb-4 flex-wrap gap-2"):
             with ui.row().classes("gap-2"):
                 ui.button(
                     f"Today's Plans ({len(todays_events)})",
                     on_click=lambda: (state.update({"board_page": 0}), render_main.refresh()),
-                ).props("unelevated" if page == 0 else "outline")
+                ).props("unelevated rounded" if page == 0 else "outline rounded")
                 ui.button(
                     f"Family Board ({len(state['announcements'])})",
                     on_click=lambda: (state.update({"board_page": 1}), render_main.refresh()),
-                ).props("unelevated" if page == 1 else "outline")
-            ui.button("Sync", on_click=refresh_calendar).props("flat dense")
+                ).props("unelevated rounded" if page == 1 else "outline rounded")
+            ui.button("Sync", on_click=refresh_calendar).props("flat dense rounded")
 
         if page == 0:
             if not todays_events:
-                ui.label("Nothing scheduled on the calendar today.").classes("text-base text-slate-600 py-4")
+                ui.label("Nothing scheduled on the calendar today.").classes(
+                    "text-base text-[#5c5549] py-4"
+                )
             else:
                 first = todays_events[0]
-                with ui.card().classes("w-full p-4 bg-white border-l-4 border-sky-500 mb-3"):
-                    ui.label("TODAY'S FOCUS / UP NEXT").classes("text-xs font-bold tracking-wide text-sky-700")
-                    ui.label(first["title"]).classes("text-lg font-semibold text-slate-900 mt-1")
-                    ui.label(f"{format_event_time(first)} · {first['owner']}").classes("text-sm text-slate-500")
+                with ui.card().classes(
+                    "w-full p-4 rounded-xl bg-[#eef4ef] border border-[#c8d8cc] border-l-4 border-l-[#4f6d58] mb-3"
+                ):
+                    ui.label("TODAY'S FOCUS / UP NEXT").classes(
+                        "text-xs font-bold tracking-wider text-[#3f5a47]"
+                    )
+                    ui.label(first["title"]).classes(
+                        "font-serif-title text-lg font-semibold text-[#2b2823] mt-1"
+                    )
+                    ui.label(f"{format_event_time(first)} · {first['owner']}").classes(
+                        "text-sm text-[#5c5549] mt-0.5"
+                    )
 
                 for ev in todays_events[1:]:
-                    with ui.row().classes("w-full items-center justify-between py-2 border-b border-slate-200"):
-                        ui.label(ev["title"]).classes("text-base text-slate-800")
-                        ui.label(format_event_time(ev)).classes("text-sm text-slate-500")
+                    with ui.row().classes(
+                        "w-full items-center justify-between py-2.5 px-1 border-b border-[#ece5d5]"
+                    ):
+                        ui.label(ev["title"]).classes("text-base text-[#2b2823]")
+                        ui.label(format_event_time(ev)).classes("text-sm text-[#6b645b]")
 
             if state["weekly_meals"]:
-                with ui.card().classes("w-full p-3 bg-amber-50/70 border border-amber-200 mt-3"):
+                with ui.card().classes(
+                    "w-full p-3.5 rounded-xl bg-[#f5efe2] border border-[#e0d2b6] mt-3"
+                ):
                     with ui.row().classes("w-full items-center justify-between"):
                         ui.label("🍽️ Meals in Rotation This Week").classes(
-                            "text-xs font-bold uppercase tracking-wide text-amber-800"
+                            "text-xs font-bold uppercase tracking-wider text-[#7c5c34]"
                         )
                         ui.button(
                             "Edit",
@@ -610,28 +668,36 @@ def render_announcement_board() -> None:
                                 state.update({"active_tab": "items", "items_subtab": "meals"}),
                                 render_main.refresh(),
                             ),
-                        ).props("flat dense size=sm")
-                    ui.label(" · ".join(state["weekly_meals"])).classes("text-sm font-medium text-slate-800 mt-1")
+                        ).props("flat dense size=sm rounded")
+                    ui.label(" · ".join(state["weekly_meals"])).classes(
+                        "text-sm font-medium text-[#2b2823] mt-1"
+                    )
 
             soon_items = [x for x in state["on_hand"] if x.get("use_soon")]
             if soon_items:
                 soon_labels = [f"{x['item']} ({x.get('location', 'Fridge')})" for x in soon_items]
-                with ui.card().classes("w-full p-3 bg-rose-50/70 border border-rose-200 mt-2"):
+                with ui.card().classes(
+                    "w-full p-3.5 rounded-xl bg-[#fdf3ee] border border-[#e7c3b2] mt-2.5"
+                ):
                     ui.label("🥗 Good to Use Soon").classes(
-                        "text-xs font-bold uppercase tracking-wide text-rose-800"
+                        "text-xs font-bold uppercase tracking-wider text-[#9a5539]"
                     )
-                    ui.label(" · ".join(soon_labels)).classes("text-sm text-slate-800 mt-1")
+                    ui.label(" · ".join(soon_labels)).classes("text-sm text-[#2b2823] mt-1")
         else:
             with ui.row().classes("w-full items-center gap-2 mb-3"):
-                note_in = ui.input(placeholder="Leave a note for the family...").classes("flex-grow bg-white")
+                note_in = ui.input(placeholder="Leave a note for the family...").classes(
+                    "flex-grow bg-[#efe9dc] rounded-xl"
+                )
                 note_in.on("keydown.enter", lambda _, el=note_in: add_announcement(el))
-                ui.button("Post", on_click=lambda _, el=note_in: add_announcement(el))
+                ui.button("Post", on_click=lambda _, el=note_in: add_announcement(el)).props(
+                    "unelevated rounded"
+                )
 
             for idx, note in enumerate(state["announcements"]):
                 with ui.row().classes(
-                    "w-full items-center justify-between p-3 bg-white rounded border border-slate-200 mb-2"
+                    "w-full items-center justify-between p-3.5 bg-[#f7f3ea] rounded-xl border border-[#e6decb] mb-2"
                 ):
-                    ui.label(note["text"]).classes("text-base text-slate-800")
+                    ui.label(note["text"]).classes("text-base text-[#2b2823]")
                     ui.button(
                         "✕",
                         on_click=lambda _, i=idx: (
@@ -639,7 +705,7 @@ def render_announcement_board() -> None:
                             persist("announcements"),
                             render_main.refresh(),
                         ),
-                    ).props("flat dense color=grey")
+                    ).props("flat dense rounded color=grey")
 
 
 def render_schedules_view() -> None:
@@ -654,10 +720,16 @@ def render_schedules_view() -> None:
 
     done_ids = set(get_member_completed_steps(member_id, sched_name))
 
-    with ui.card().classes("w-full p-5 border border-slate-200"):
-        ui.label("Who is checking off?").classes(
-            "text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2"
-        )
+    with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
+        with ui.row().classes("w-full items-center justify-between mb-2"):
+            ui.label("Who is checking off?").classes(
+                "text-xs font-semibold uppercase tracking-wider text-[#6b645b]"
+            )
+            if steps:
+                ui.label(f"{len(done_ids)} / {len(steps)} done").classes(
+                    "text-xs font-semibold text-[#3f5a47] bg-[#e6efe8] px-3 py-1 rounded-full"
+                )
+
         with ui.row().classes("gap-2 flex-wrap mb-4"):
             for m in state["members"]:
                 is_selected = m["id"] == member_id
@@ -667,61 +739,80 @@ def render_schedules_view() -> None:
                         state.update({"active_schedule_member": mid}),
                         render_main.refresh(),
                     ),
-                ).props("unelevated" if is_selected else "outline")
+                ).props("unelevated rounded" if is_selected else "outline rounded")
 
-        with ui.row().classes("w-full items-center justify-between mb-4 flex-wrap gap-2"):
+        with ui.row().classes(
+            "w-full items-center justify-between mb-5 flex-wrap gap-2 pb-3 border-b border-[#ece5d5]"
+        ):
             with ui.row().classes("gap-2 flex-wrap"):
                 for name in state["schedules"]:
                     ui.button(
                         name,
-                        on_click=lambda _, n=name: (state.update({"active_schedule": n}), render_main.refresh()),
-                    ).props("unelevated" if name == sched_name else "outline")
-            ui.button("Reset Mine", on_click=reset_active_schedule).props("flat dense")
+                        on_click=lambda _, n=name: (
+                            state.update({"active_schedule": n}),
+                            render_main.refresh(),
+                        ),
+                    ).props("unelevated rounded" if name == sched_name else "outline rounded")
+            ui.button("Reset Mine", on_click=reset_active_schedule).props("flat dense rounded")
 
-        with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3"):
+        with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3.5"):
             for step in steps:
                 is_done = step["id"] in done_ids
                 card_cls = (
-                    "bg-emerald-100 opacity-75 cursor-pointer p-4 items-center text-center border border-emerald-300"
+                    "bg-[#e6efe8] border-[#9ab8a3] opacity-85 cursor-pointer p-4 rounded-2xl items-center text-center border transition-all"
                     if is_done
-                    else "bg-amber-50 hover:bg-amber-100 cursor-pointer p-4 items-center text-center border border-amber-200"
+                    else "bg-[#f8f4eb] hover:bg-[#f2ece0] border-[#e2d8c3] cursor-pointer p-4 rounded-2xl items-center text-center border transition-all"
                 )
-                with ui.card().classes(card_cls).on("click", lambda _, sid=step["id"]: toggle_schedule_step(sid)):
+                with (
+                    ui.card()
+                    .classes(card_cls)
+                    .on("click", lambda _, sid=step["id"]: toggle_schedule_step(sid))
+                ):
                     ui.label(step["icon"]).classes("text-4xl")
-                    ui.label(step["label"]).classes("text-base font-semibold mt-1 text-slate-800")
-                    ui.label("Done" if is_done else "Tap when done").classes("text-xs text-slate-500")
+                    ui.label(step["label"]).classes("text-base font-semibold mt-2 text-[#2b2823]")
+                    ui.label("Done ✓" if is_done else "Tap when done").classes(
+                        "text-xs text-[#6b645b] mt-0.5"
+                    )
 
 
 def render_items_view() -> None:
     sub = state["items_subtab"]
 
-    with ui.card().classes("w-full p-5 border border-slate-200"):
-        with ui.row().classes("gap-2 mb-4 flex-wrap"):
-            for key, label in [("meals", "Meals & Groceries"), ("todos", "To-Dos"), ("packing", "Packing Lists")]:
+    with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
+        with ui.row().classes("gap-2 mb-5 flex-wrap pb-3 border-b border-[#ece5d5]"):
+            for key, label in [
+                ("meals", "Meals & Groceries"),
+                ("todos", "To-Dos"),
+                ("packing", "Packing Lists"),
+            ]:
                 ui.button(
                     label,
                     on_click=lambda _, k=key: (state.update({"items_subtab": k}), render_main.refresh()),
-                ).props("unelevated" if sub == key else "outline")
+                ).props("unelevated rounded" if sub == key else "outline rounded")
 
         if sub == "meals":
             # 1. Active weekly meal rotation strip
-            with ui.card().classes("w-full p-4 bg-amber-50/70 border border-amber-200 mb-4"):
-                with ui.row().classes("w-full items-center justify-between mb-2 flex-wrap gap-2"):
-                    ui.label("In Rotation This Week").classes("text-base font-bold text-slate-800")
+            with ui.card().classes(
+                "w-full p-4 rounded-2xl bg-[#f5efe2] border border-[#e0d2b6] mb-5"
+            ):
+                with ui.row().classes("w-full items-center justify-between mb-2.5 flex-wrap gap-2"):
+                    ui.label("In Rotation This Week").classes(
+                        "font-serif-title text-base font-bold text-[#2b2823]"
+                    )
                     if state["weekly_meals"]:
                         with ui.row().classes("gap-1"):
                             ui.button(
                                 "Clear & Check Leftovers",
                                 on_click=lambda: clear_weekly_meals(move_to_check=True),
-                            ).props("flat dense size=sm")
+                            ).props("flat dense size=sm rounded")
                             ui.button(
                                 "Clear Week",
                                 on_click=lambda: clear_weekly_meals(move_to_check=False),
-                            ).props("flat dense size=sm")
+                            ).props("flat dense size=sm rounded")
 
                 if not state["weekly_meals"]:
                     ui.label("Pick a few meal cards below to put in rotation for the week.").classes(
-                        "text-sm text-slate-600"
+                        "text-sm text-[#5c5549]"
                     )
                 else:
                     meal_lookup = {m["name"]: m for m in state["meals"]}
@@ -729,177 +820,215 @@ def render_items_view() -> None:
                         for name in state["weekly_meals"]:
                             meal_obj = meal_lookup.get(name)
                             with ui.row().classes(
-                                "items-center gap-1 bg-white px-3 py-1.5 rounded border border-amber-300"
+                                "items-center gap-1 bg-[#fcfaf5] px-3 py-1.5 rounded-xl border border-[#d7c6a5]"
                             ):
-                                ui.label(name).classes("text-sm font-medium text-slate-800")
+                                ui.label(name).classes("text-sm font-medium text-[#2b2823]")
                                 if meal_obj:
                                     ui.button(
                                         "+ Groceries",
                                         on_click=lambda _, m=meal_obj: add_meal_ingredients(m),
-                                    ).props("flat dense size=sm")
+                                    ).props("flat dense size=sm rounded")
                                 ui.button(
                                     "✕",
                                     on_click=lambda _, n=name: toggle_weekly_meal(n),
-                                ).props("flat dense size=sm color=grey")
+                                ).props("flat dense size=sm rounded color=grey")
 
             # 2. Full meal library (with optional recipe link/book ref)
-            ui.label("Meal Cards").classes("text-base font-bold text-slate-800 mb-2")
-            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-2 gap-2 mb-4"):
+            ui.label("Meal Cards").classes("font-serif-title text-base font-bold text-[#2b2823] mb-2.5")
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-2 gap-3 mb-4"):
                 for meal in state["meals"]:
                     in_week = meal["name"] in state["weekly_meals"]
                     ref_val = (meal.get("recipe_ref") or "").strip()
                     card_cls = (
-                        "p-3 border-2 border-amber-400 bg-amber-50/40"
+                        "p-3.5 rounded-2xl border border-[#c7ae7e] bg-[#f7f1e3]"
                         if in_week
-                        else "p-3 border border-slate-200 bg-white"
+                        else "p-3.5 rounded-2xl border border-[#e5dec9] bg-[#fcfaf5]"
                     )
                     with ui.card().classes(card_cls):
                         with ui.row().classes("w-full items-start justify-between gap-2"):
                             with ui.column().classes("gap-0.5"):
-                                ui.label(meal["name"]).classes("text-sm font-semibold text-slate-800")
-                                ui.label(", ".join(meal["ingredients"])).classes("text-xs text-slate-500")
+                                ui.label(meal["name"]).classes(
+                                    "text-sm font-semibold text-[#2b2823]"
+                                )
+                                ui.label(", ".join(meal["ingredients"])).classes(
+                                    "text-xs text-[#6b645b]"
+                                )
                                 if ref_val:
                                     if ref_val.startswith(("http://", "https://")):
                                         ui.link("Recipe link ↗", ref_val, new_tab=True).classes(
-                                            "text-xs text-sky-700"
+                                            "text-xs text-[#4f6d58]"
                                         )
                                     else:
-                                        ui.label(f"Ref: {ref_val}").classes("text-xs text-slate-500 italic")
+                                        ui.label(f"Ref: {ref_val}").classes(
+                                            "text-xs text-[#6b645b] italic"
+                                        )
                             with ui.row().classes("items-center gap-1"):
                                 ui.button(
                                     "In Week ✓" if in_week else "+ Week",
                                     on_click=lambda _, n=meal["name"]: toggle_weekly_meal(n),
-                                ).props("unelevated dense size=sm" if in_week else "outline dense size=sm")
+                                ).props(
+                                    "unelevated dense size=sm rounded"
+                                    if in_week
+                                    else "outline dense size=sm rounded"
+                                )
                                 ui.button(
                                     "+ Groceries",
                                     on_click=lambda _, m=meal: add_meal_ingredients(m),
-                                ).props("flat dense size=sm")
+                                ).props("flat dense size=sm rounded")
 
-            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-2"):
-                m_name = ui.input(placeholder="New meal name...").classes("bg-white")
-                m_ings = ui.input(placeholder="Ingredients (comma-separated)...").classes("bg-white")
-                m_ref = ui.input(placeholder="Recipe URL or cookbook/page...").classes("bg-white")
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-2.5"):
+                m_name = ui.input(placeholder="New meal name...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                m_ings = ui.input(placeholder="Ingredients (comma-separated)...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                m_ref = ui.input(placeholder="Recipe URL or cookbook/page...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
             ui.button(
                 "Add Meal Card",
                 on_click=lambda _, n=m_name, i=m_ings, r=m_ref: add_meal_card(n, i, r),
-            ).classes("mb-4")
+            ).props("outline rounded").classes("mb-3")
 
-            ui.separator().classes("my-3")
+            ui.separator().classes("my-4 bg-[#ece5d5]")
 
             # 3. Grocery List + Quick Sides / Veggies
             with ui.row().classes("w-full items-center justify-between mb-2 flex-wrap gap-2"):
-                ui.label("Grocery List").classes("text-lg font-bold")
+                ui.label("Grocery List").classes("font-serif-title text-lg font-bold text-[#2b2823]")
                 with ui.row().classes("gap-1"):
                     ui.button(
                         "Clear & Move Checked to Check-List",
                         on_click=lambda: clear_checked_groceries(move_to_check=True),
-                    ).props("flat dense size=sm")
+                    ).props("flat dense size=sm rounded")
                     ui.button(
                         "Clear Checked",
                         on_click=lambda: clear_checked_groceries(move_to_check=False),
-                    ).props("flat dense size=sm")
+                    ).props("flat dense size=sm rounded")
                     if state["groceries"]:
                         ui.button(
                             "Clear All",
                             on_click=clear_all_groceries,
-                        ).props("flat dense size=sm color=grey")
+                        ).props("flat dense size=sm rounded color=grey")
 
-            ui.label("Quick veggies / sides:").classes("text-xs text-slate-500 mb-1")
+            ui.label("Quick veggies / sides:").classes("text-xs text-[#6b645b] mb-1.5")
             with ui.row().classes("gap-1.5 flex-wrap mb-3"):
                 for side in QUICK_SIDES:
                     ui.button(
                         f"+ {side}",
                         on_click=lambda _, s=side: add_quick_side(s),
-                    ).props("outline dense size=sm")
+                    ).props("outline dense size=sm rounded")
 
             with ui.row().classes("w-full items-center gap-2 mb-3"):
-                g_in = ui.input(placeholder="Add basic, veggie/side, or extra item...").classes("flex-grow")
+                g_in = ui.input(placeholder="Add basic, veggie/side, or extra item...").classes(
+                    "flex-grow bg-[#efe9dc] rounded-xl"
+                )
                 g_in.on("keydown.enter", lambda _, el=g_in: add_grocery_item(el))
-                ui.button("Add", on_click=lambda _, el=g_in: add_grocery_item(el))
+                ui.button("Add", on_click=lambda _, el=g_in: add_grocery_item(el)).props(
+                    "unelevated rounded"
+                )
 
             for entry in state["groceries"]:
                 sources = entry.get("sources") or []
-                with ui.row().classes("w-full items-center justify-between py-1"):
+                with ui.row().classes(
+                    "w-full items-center justify-between py-1.5 px-1 border-b border-[#ece5d5]"
+                ):
                     ui.checkbox(
                         _format_grocery_label(entry),
                         value=entry["checked"],
                         on_change=lambda e, g=entry: toggle_grocery_item(g, e.value),
                     )
                     if sources:
-                        ui.label(", ".join(sources)).classes("text-xs text-slate-400")
+                        ui.label(", ".join(sources)).classes("text-xs text-[#7d7568]")
 
-            ui.separator().classes("my-4")
+            ui.separator().classes("my-4 bg-[#ece5d5]")
 
             # 4. Low-pressure "On Hand / Check Before Buying" nudges
             with ui.row().classes("w-full items-center justify-between"):
-                ui.label("On Hand / Check Before Buying").classes("text-lg font-bold text-slate-800")
+                ui.label("On Hand / Check Before Buying").classes(
+                    "font-serif-title text-lg font-bold text-[#2b2823]"
+                )
                 if state["on_hand"]:
                     ui.button(
                         "Clear All",
                         on_click=clear_all_on_hand,
-                    ).props("flat dense size=sm color=grey")
+                    ).props("flat dense size=sm rounded color=grey")
 
             ui.label(
                 "Light reminders for things already around or from recent meals—no strict inventory."
-            ).classes("text-xs text-slate-500 mb-2")
+            ).classes("text-xs text-[#6b645b] mb-2.5")
 
-            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-4 gap-2 mb-2"):
-                oh_name = ui.input(placeholder="Item to check or use...").classes("bg-white")
-                oh_loc = ui.select(["Fridge", "Pantry", "Freezer"], value="Fridge").classes("bg-white")
-                oh_note = ui.input(placeholder="Optional note (e.g., half bag)...").classes("bg-white")
+            with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-4 gap-2 mb-2.5"):
+                oh_name = ui.input(placeholder="Item to check or use...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                oh_loc = ui.select(["Fridge", "Pantry", "Freezer"], value="Fridge").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                oh_note = ui.input(placeholder="Optional note (e.g., half bag)...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
                 oh_soon = ui.checkbox("Use soon", value=False)
             ui.button(
                 "Add Check Reminder",
                 on_click=lambda _, n=oh_name, l=oh_loc, t=oh_note, s=oh_soon: add_on_hand_from_ui(
                     n, l, t, s.value
                 ),
-            ).classes("mb-3")
+            ).props("outline rounded").classes("mb-3")
 
             if not state["on_hand"]:
-                ui.label("Nothing flagged to check right now.").classes("text-xs text-slate-400")
+                ui.label("Nothing flagged to check right now.").classes("text-xs text-[#7d7568]")
             for item in state["on_hand"]:
                 is_soon = bool(item.get("use_soon"))
                 row_cls = (
-                    "w-full items-center justify-between p-2.5 rounded border border-rose-200 bg-rose-50/50 mb-1.5"
+                    "w-full items-center justify-between p-3 rounded-xl border border-[#e7c3b2] bg-[#fdf3ee] mb-2"
                     if is_soon
-                    else "w-full items-center justify-between p-2.5 rounded border border-slate-200 bg-white mb-1.5"
+                    else "w-full items-center justify-between p-3 rounded-xl border border-[#e5dec9] bg-[#f7f3ea] mb-2"
                 )
                 with ui.row().classes(row_cls):
-                    with ui.column().classes("gap-0"):
+                    with ui.column().classes("gap-0.5"):
                         badge = " · Use soon" if is_soon else ""
                         ui.label(f"{item['item']} ({item.get('location', 'Fridge')}{badge})").classes(
-                            "text-sm font-medium text-slate-800"
+                            "text-sm font-medium text-[#2b2823]"
                         )
                         if item.get("note"):
-                            ui.label(item["note"]).classes("text-xs text-slate-500")
+                            ui.label(item["note"]).classes("text-xs text-[#6b645b]")
                     with ui.row().classes("items-center gap-1"):
                         ui.button(
                             "Use Soon" if not is_soon else "Use Soon ✓",
                             on_click=lambda _, it=item: toggle_on_hand_use_soon(it),
-                        ).props("flat dense size=sm")
+                        ).props("flat dense size=sm rounded")
                         ui.button(
                             "✕",
                             on_click=lambda _, iid=item["id"]: remove_on_hand_item(iid),
-                        ).props("flat dense size=sm color=grey")
+                        ).props("flat dense size=sm rounded color=grey")
 
         elif sub == "todos":
-            ui.label("Low-pressure list for projects and appointments—no due dates or overdue alerts.").classes(
-                "text-sm text-slate-600 mb-3"
-            )
+            ui.label(
+                "Low-pressure list for projects and appointments—no due dates or overdue alerts."
+            ).classes("text-sm text-[#5c5549] mb-3")
             with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-4"):
-                t_text = ui.input(placeholder="What to keep in mind...").classes("bg-white")
-                t_note = ui.input(placeholder="Optional context (e.g., May, dentist)...").classes("bg-white")
-                ui.button("Add", on_click=lambda _, x=t_text, y=t_note: add_todo_item(x, y))
+                t_text = ui.input(placeholder="What to keep in mind...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                t_note = ui.input(placeholder="Optional context (e.g., May, dentist)...").classes(
+                    "bg-[#efe9dc] rounded-xl"
+                )
+                ui.button("Add", on_click=lambda _, x=t_text, y=t_note: add_todo_item(x, y)).props(
+                    "unelevated rounded"
+                )
 
             for todo in state["todos"]:
-                with ui.row().classes("w-full items-center justify-between py-2 border-b border-slate-100"):
+                with ui.row().classes(
+                    "w-full items-center justify-between py-2 border-b border-[#ece5d5]"
+                ):
                     ui.checkbox(
                         todo["text"],
                         value=todo["done"],
                         on_change=lambda e, item=todo: toggle_todo_item(item, e.value),
                     )
                     if todo.get("note"):
-                        ui.label(todo["note"]).classes("text-xs text-slate-500")
+                        ui.label(todo["note"]).classes("text-xs text-[#6b645b]")
 
         elif sub == "packing":
             pack_name = state["active_packing_list"]
@@ -908,14 +1037,23 @@ def render_items_view() -> None:
                     for name in state["packing_lists"]:
                         ui.button(
                             name,
-                            on_click=lambda _, n=name: (state.update({"active_packing_list": n}), render_main.refresh()),
-                        ).props("unelevated" if name == pack_name else "outline")
-                ui.button("Uncheck All", on_click=lambda _, n=pack_name: reset_packing_list(n)).props("flat dense")
+                            on_click=lambda _, n=name: (
+                                state.update({"active_packing_list": n}),
+                                render_main.refresh(),
+                            ),
+                        ).props("unelevated rounded" if name == pack_name else "outline rounded")
+                ui.button("Uncheck All", on_click=lambda _, n=pack_name: reset_packing_list(n)).props(
+                    "flat dense rounded"
+                )
 
             with ui.row().classes("w-full items-center gap-2 mb-3"):
-                p_in = ui.input(placeholder=f"Add item to {pack_name}...").classes("flex-grow")
+                p_in = ui.input(placeholder=f"Add item to {pack_name}...").classes(
+                    "flex-grow bg-[#efe9dc] rounded-xl"
+                )
                 p_in.on("keydown.enter", lambda _, n=pack_name, el=p_in: add_packing_item(n, el))
-                ui.button("Add", on_click=lambda _, n=pack_name, el=p_in: add_packing_item(n, el))
+                ui.button("Add", on_click=lambda _, n=pack_name, el=p_in: add_packing_item(n, el)).props(
+                    "unelevated rounded"
+                )
 
             for item in state["packing_lists"].get(pack_name, []):
                 ui.checkbox(
@@ -927,7 +1065,7 @@ def render_items_view() -> None:
 
 @ui.refreshable
 def render_main() -> None:
-    with ui.column().classes("w-full max-w-4xl mx-auto p-4 pb-24 gap-4"):
+    with ui.column().classes("w-full max-w-4xl mx-auto p-4 sm:p-6 pb-24 gap-4"):
         render_status_strip()
 
         if state["selected_member_id"]:
@@ -946,17 +1084,27 @@ def render_main() -> None:
             owner_options = ["Household"] + [m["name"] for m in state["members"]]
             merged = get_merged_events(days_ahead=7)
 
-            with ui.card().classes("w-full p-5 border border-slate-200"):
-                with ui.row().classes("w-full items-center justify-between mb-3"):
-                    ui.label("Shared Family Calendar (Next 7 Days)").classes("text-xl font-bold")
-                    ui.button("Sync Now", on_click=refresh_calendar).props("flat dense")
+            with ui.card().classes("w-full p-5 sm:p-6 rounded-2xl bg-[#fcfaf5] border border-[#e5dec9]"):
+                with ui.row().classes("w-full items-center justify-between mb-4"):
+                    ui.label("Shared Family Calendar (Next 7 Days)").classes(
+                        "font-serif-title text-xl font-bold text-[#2b2823]"
+                    )
+                    ui.button("Sync Now", on_click=refresh_calendar).props("flat dense rounded")
 
                 # Add native in-app event form
-                with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-5 gap-2 mb-4 p-3 bg-slate-50 rounded border border-slate-200"):
-                    ev_title = ui.input(placeholder="New event title...").classes("sm:col-span-2 bg-white")
-                    ev_date = ui.input(value=today_iso).props("type=date").classes("bg-white")
-                    ev_time = ui.input().props("type=time").classes("bg-white")
-                    ev_owner = ui.select(owner_options, value="Household").classes("bg-white")
+                with ui.grid().classes(
+                    "w-full grid-cols-1 sm:grid-cols-5 gap-2.5 mb-3 p-3.5 bg-[#f5efe2] rounded-2xl border border-[#e2d8c3]"
+                ):
+                    ev_title = ui.input(placeholder="New event title...").classes(
+                        "sm:col-span-2 bg-[#fcfaf5] rounded-xl"
+                    )
+                    ev_date = ui.input(value=today_iso).props("type=date").classes(
+                        "bg-[#fcfaf5] rounded-xl"
+                    )
+                    ev_time = ui.input().props("type=time").classes("bg-[#fcfaf5] rounded-xl")
+                    ev_owner = ui.select(owner_options, value="Household").classes(
+                        "bg-[#fcfaf5] rounded-xl"
+                    )
 
                 with ui.row().classes("w-full items-center justify-between mb-4"):
                     ev_all_day = ui.checkbox("All day", value=False)
@@ -965,34 +1113,40 @@ def render_main() -> None:
                         on_click=lambda: add_native_event(
                             ev_title, ev_date, ev_time, ev_all_day.value, ev_owner.value
                         ),
-                    )
+                    ).props("unelevated rounded")
 
                 # Combined list of external + native app events
                 if not merged:
-                    ui.label("No events in the next 7 days.").classes("text-sm text-slate-500 py-2")
+                    ui.label("No events in the next 7 days.").classes("text-sm text-[#6b645b] py-2")
                 for ev in merged[:25]:
                     when_str = (
                         ev["start"].strftime("%a %b %d · All day")
                         if ev["all_day"]
                         else ev["start"].strftime("%a %b %d · %I:%M %p").lstrip("0")
                     )
-                    with ui.row().classes("w-full items-center justify-between py-2 border-b border-slate-100"):
-                        ui.label(f"[{ev['owner']}] {ev['title']}").classes("text-sm font-medium")
+                    with ui.row().classes(
+                        "w-full items-center justify-between py-2.5 border-b border-[#ece5d5]"
+                    ):
+                        ui.label(f"[{ev['owner']}] {ev['title']}").classes(
+                            "text-sm font-medium text-[#2b2823]"
+                        )
                         with ui.row().classes("items-center gap-2"):
-                            ui.label(when_str).classes("text-xs text-slate-500")
+                            ui.label(when_str).classes("text-xs text-[#6b645b]")
                             if ev.get("source") == "app" and ev.get("id"):
                                 ui.button(
                                     "✕",
                                     on_click=lambda _, eid=ev["id"]: delete_native_event(eid),
-                                ).props("flat dense color=grey")
+                                ).props("flat dense rounded color=grey")
 
 
-with ui.footer().classes("bg-white border-t border-slate-200 px-4 py-2"):
+with ui.footer().classes(
+    "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
+):
     with ui.row().classes("w-full max-w-4xl mx-auto justify-around items-center"):
-        ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=lg")
-        ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=lg")
-        ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=lg")
-        ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=lg")
+        ui.button("🏠 Home", on_click=lambda: set_tab("home")).props("flat size=lg rounded")
+        ui.button("📋 Schedules", on_click=lambda: set_tab("schedules")).props("flat size=lg rounded")
+        ui.button("🧺 Items", on_click=lambda: set_tab("items")).props("flat size=lg rounded")
+        ui.button("📅 Calendar", on_click=lambda: set_tab("calendar")).props("flat size=lg rounded")
 
 
 state["events"] = fetch_upcoming_events(
