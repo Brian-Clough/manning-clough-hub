@@ -233,7 +233,7 @@ def status_changed(close: bool = False) -> None:
 
 def apply_status(icon: str, label: str) -> None:
     me = _me()
-    st.set_status(me, icon, label, shared=bool(me.get("status_shared")))
+    st.set_status(me, icon, label)
     status_changed(close=True)
 
 
@@ -245,12 +245,6 @@ def add_custom_status(input_el) -> None:
     me = _me()
     me["custom_statuses"].append(entry)
     apply_status(entry["icon"], entry["label"])
-
-
-def set_share_choice(shared: bool) -> None:
-    """The switch in the editor. It applies to the status already showing and to the next ones."""
-    st.share_status(_me(), shared)
-    status_changed()
 
 
 def raise_support_card(card_id: str) -> None:
@@ -1126,8 +1120,6 @@ def render_status_strip() -> None:
                     with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
                         ui.label(seen["status"][0]).classes("text-lg leading-none")
                         ui.label(seen["status"][1]).classes("text-xs font-medium text-[#544e44]")
-                    if seen["private_note"]:
-                        ui.label("Only you can see this").classes("text-[11px] text-[#7d7568] mt-0.5")
                 elif mine:
                     ui.label("Tap to say how you are").classes("text-xs text-[#7d7568] mt-1.5")
 
@@ -1145,12 +1137,7 @@ def render_status_editor(member_id: str) -> None:
                 ui.label("How are you feeling?").classes("font-serif-title text-xl font-bold text-[#2b2823]")
             ui.button("Done", on_click=lambda: open_status_editor(None)).props("flat rounded")
 
-        ui.label("Only you see this unless you choose to show it.").classes("text-xs text-[#6b645b] mb-2")
-        ui.switch(
-            "Show others",
-            value=bool(member.get("status_shared")),
-            on_change=lambda e: set_share_choice(e.value),
-        ).classes("mb-3")
+        ui.label("Everyone in the family can see this. Only you can change it.").classes("text-xs text-[#6b645b] mb-3")
 
         all_options = PRESET_STATUSES + member["custom_statuses"]
         with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-3 gap-3 mb-4"):
