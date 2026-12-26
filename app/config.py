@@ -4,6 +4,8 @@ HUB_DB_PATH        SQLite file (default data/household.db). In production, point
                    persistent volume.
 HUB_TIMEZONE       IANA timezone for "today" and calendar times (default America/Chicago).
 HUB_PORT           Port to serve on (default 8080).
+HUB_STORAGE_SECRET  Signs the cookie that keeps a device signed in. If unset, one is generated
+                   on first start and kept in the database (so sign-ins survive restarts).
 HUB_DEV            Set to 1 for auto-reload while developing. Leave unset in production.
 CALENDAR_FEEDS     JSON list of feeds, e.g. [{"owner": "Amy", "url": "https://.../basic.ics"}].
 CALENDAR_ICS_URL   A single shared feed (kept for backwards compatibility).
@@ -38,3 +40,4 @@ TIMEZONE = os.getenv("HUB_TIMEZONE", "America/Chicago")
 PORT = int(os.getenv("HUB_PORT", "8080"))
 DEV = os.getenv("HUB_DEV", "") == "1"
 CALENDAR_FEEDS = _feeds()
+STORAGE_SECRET = os.getenv("HUB_STORAGE_SECRET", "").strip()

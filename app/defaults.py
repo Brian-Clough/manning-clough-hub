@@ -127,4 +127,5 @@ DEFAULT_HOUSEHOLD_DATA = {
             "source": "app",
         }
     ],
+    "credentials": {},
 }

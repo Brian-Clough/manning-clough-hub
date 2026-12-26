@@ -4,7 +4,8 @@ from zoneinfo import ZoneInfo
 from nicegui import app, run, ui
 from calendar_sync import fetch_upcoming_events
 import config
-from storage import load_section, save_section
+from signin import render_signin, signed_in_member_id, sign_out
+from storage import load_section, save_section, session_secret
 
 LOCAL_TZ = config.TIMEZONE
 
@@ -1173,11 +1174,22 @@ def render_main() -> None:
 
 @ui.page("/")
 def index() -> None:
+    me_id = signed_in_member_id(state["members"])
+    if me_id is None:
+        render_signin(state["members"])
+        return
+    me = next(m for m in state["members"] if m["id"] == me_id)
+
     main = ui.refreshable(render_main)
     client = ui.context.client
     _refreshers[client.id] = main.refresh
     client.on_delete(lambda: _refreshers.pop(client.id, None))
     view()["_refresh"] = main.refresh
+
+    with ui.header().classes("bg-transparent text-[#2b2823] px-4 pt-3 pb-0 shadow-none"):
+        with ui.row().classes("w-full max-w-4xl mx-auto justify-end items-center gap-2"):
+            ui.label(f"{me['avatar']} {me['name']}").classes("text-sm font-medium")
+            ui.button("Switch person", on_click=sign_out).props("flat dense rounded size=sm")
 
     with ui.footer().classes(
         "bg-[#fcfaf5]/95 backdrop-blur border-t border-[#e5dec9] px-4 py-2"
@@ -1195,4 +1207,9 @@ app.on_startup(refresh_calendar)
 app.timer(900.0, refresh_calendar)
 
 if __name__ in {"__main__", "__mp_main__"}:
-    ui.run(title="Household Hub", port=config.PORT, reload=config.DEV)
+    ui.run(
+        title="Household Hub",
+        port=config.PORT,
+        reload=config.DEV,
+        storage_secret=session_secret(config.STORAGE_SECRET),
+    )
