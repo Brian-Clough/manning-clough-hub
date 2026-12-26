@@ -10,14 +10,24 @@ async def go(user: User, label: str, expect: str | None = None) -> None:
         await user.should_see(expect)
 
 
+async def join(user: User, name: str = "Amy", password: str = "a-long-password") -> None:
+    """Open the app and get past the sign-in screen the first time someone uses it."""
+    await user.open("/")
+    await user.should_see("Who's using this?")
+    await go(user, name, "First time here")
+    await go(user, "A password", "Choose a password")
+    user.find("Password").type(password)
+    user.find("Type it again").type(password)
+    await go(user, "Save and go in", "Calm / Steady")
+
+
 async def open_todos(user: User) -> None:
     await go(user, "Items", "Meals & Groceries")
     await go(user, "To-Dos", "What to keep in mind")
 
 
 async def test_each_tab_renders(user: User):
-    await user.open("/")
-    await user.should_see("Calm / Steady")
+    await join(user)
     for label, expect in (("Schedules", "Brush Teeth"), ("Items", "Tacos"), ("Calendar", "Shared Family Calendar")):
         await go(user, label)
         await user.should_see(expect)
@@ -25,8 +35,8 @@ async def test_each_tab_renders(user: User):
 
 async def test_two_people_do_not_move_each_others_screens(user: User, create_user: Callable[[], User]):
     other = create_user()
-    await user.open("/")
-    await other.open("/")
+    await join(user)
+    await join(other, "Brian")
     await go(user, "Calendar")
     await user.should_see("Shared Family Calendar")
     await other.should_not_see("Shared Family Calendar")
@@ -38,8 +48,9 @@ async def test_two_people_do_not_move_each_others_screens(user: User, create_use
 
 async def test_a_change_by_one_person_appears_on_the_others_screen(user: User, create_user: Callable[[], User]):
     other = create_user()
+    await join(user)
+    await join(other, "Brian")
     for u in (user, other):
-        await u.open("/")
         await open_todos(u)
     user.find("What to keep in mind...").type("Renew passports")
     user.find(kind=ui.button, content="Add").click()
@@ -48,11 +59,47 @@ async def test_a_change_by_one_person_appears_on_the_others_screen(user: User, c
 
 
 async def test_the_change_survives_a_reload(user: User):
-    await user.open("/")
+    await join(user)
     await open_todos(user)
     user.find("What to keep in mind...").type("Buy stamps")
     user.find(kind=ui.button, content="Add").click()
     await user.should_see("Buy stamps")
-    await user.open("/")  # a fresh page load reads the saved data
+    await user.open("/")  # a fresh page load: still signed in, saved data still there
+    await user.should_see("Calm / Steady")
     await open_todos(user)
     await user.should_see("Buy stamps")
+
+
+async def test_picture_pin_sign_up_sign_out_and_back_in(user: User):
+    await user.open("/")
+    await go(user, "Sylvan", "First time here")
+    await go(user, "Pictures", "Tap four pictures")
+    for _ in range(2):  # pick, then confirm
+        for emoji in ("🐻", "🌙", "🚀", "🐙"):
+            await go(user, emoji)
+    await user.should_see("Calm / Steady")
+    await go(user, "Switch person", "Who's using this?")
+    await go(user, "Sylvan", "Tap your four pictures")
+    for emoji in ("🐻", "🌙", "🚀", "🍎"):  # wrong last picture
+        await go(user, emoji)
+    await user.should_not_see("Calm / Steady")
+    for emoji in ("🐻", "🌙", "🚀", "🐙"):
+        await go(user, emoji)
+    await user.should_see("Calm / Steady")
+
+
+async def test_wrong_password_is_refused_and_nothing_is_shown(user: User):
+    await join(user)
+    await go(user, "Switch person", "Who's using this?")
+    await go(user, "Amy", "Welcome back")
+    user.find("Password").type("not-the-password")
+    await go(user, "Sign in")
+    await user.should_not_see("Calm / Steady")
+    await user.should_see("Welcome back")
+
+
+async def test_the_app_is_not_visible_before_signing_in(user: User):
+    await user.open("/")
+    await user.should_see("Who's using this?")
+    await user.should_not_see("Calm / Steady")
+    await user.should_not_see("Brush Teeth")

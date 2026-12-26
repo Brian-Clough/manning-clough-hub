@@ -67,3 +67,20 @@ def save_section(section_key: str, value) -> None:
             (section_key, json.dumps(value)),
         )
         conn.commit()
+
+
+def session_secret(from_env: str = "") -> str:
+    """The key that signs sign-in cookies: from the environment if given, else made once and kept."""
+    if from_env:
+        return from_env
+    import secrets
+
+    ensure_seeded()
+    with _connect() as conn:
+        row = conn.execute("SELECT payload FROM sections WHERE section_key = '_session_secret'").fetchone()
+        if row:
+            return json.loads(row[0])
+        value = secrets.token_hex(32)
+        conn.execute("INSERT INTO sections (section_key, payload) VALUES ('_session_secret', ?)", (json.dumps(value),))
+        conn.commit()
+        return value
