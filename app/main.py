@@ -7,6 +7,7 @@ from calendar_sync import fetch_upcoming_events
 import config
 from signin import render_signin, signed_in_member_id, sign_out
 import routines as rt
+import status as st
 from backup import backup_database
 from storage import load_section, save_section, session_secret
 
@@ -55,10 +56,8 @@ ui.add_head_html(
 PRESET_STATUSES = [
     {"icon": "🌿", "label": "Calm / Steady"},
     {"icon": "🔋", "label": "Low Battery"},
-    {"icon": "🎧", "label": "Need Quiet"},
     {"icon": "⚡", "label": "High Energy"},
     {"icon": "😊", "label": "Happy / Sillies"},
-    {"icon": "💬", "label": "Words Are Hard"},
 ]
 
 state = {
@@ -154,25 +153,53 @@ def set_tab(tab_name: str) -> None:
 
 # --- Status & Announcements ---
 def open_status_editor(member_id: str | None) -> None:
+    if member_id is not None and member_id != my_id():
+        return  # only you can change how you are shown
     view()["selected_member_id"] = member_id
     refresh_view()
 
 
-def apply_status(member: dict, icon: str, label: str) -> None:
-    member["icon"] = icon
-    member["status"] = label
-    view()["selected_member_id"] = None
+def _me() -> dict:
+    return next(m for m in state["members"] if m["id"] == my_id())
+
+
+def status_changed(close: bool = False) -> None:
+    if close:
+        view()["selected_member_id"] = None
     persist("members")
     refresh_view()
 
 
-def add_custom_status(member: dict, input_el) -> None:
+def apply_status(icon: str, label: str) -> None:
+    me = _me()
+    st.set_status(me, icon, label, shared=bool(me.get("status_shared")))
+    status_changed(close=True)
+
+
+def add_custom_status(input_el) -> None:
     text = (input_el.value or "").strip()
     if not text:
         return
     entry = {"icon": "✨", "label": text}
-    member["custom_statuses"].append(entry)
-    apply_status(member, entry["icon"], entry["label"])
+    me = _me()
+    me["custom_statuses"].append(entry)
+    apply_status(entry["icon"], entry["label"])
+
+
+def set_share_choice(shared: bool) -> None:
+    """The switch in the editor. It applies to the status already showing and to the next ones."""
+    st.share_status(_me(), shared)
+    status_changed()
+
+
+def raise_support_card(card_id: str) -> None:
+    st.raise_card(_me(), card_id)
+    status_changed(close=True)
+
+
+def take_down_support_card() -> None:
+    st.take_down_card(_me())
+    status_changed()
 
 
 def add_announcement(input_el) -> None:
@@ -636,29 +663,40 @@ def delete_native_event(event_id: str) -> None:
 
 # --- Renderers ---
 def render_status_strip() -> None:
+    me = my_id()
     with ui.row().classes("w-full gap-3 overflow-x-auto pb-1"):
         for m in state["members"]:
-            is_selected = view()["selected_member_id"] == m["id"]
-            ring_cls = "ring-2 ring-[#4f6d58]" if is_selected else ""
-            with (
-                ui.card()
-                .classes(
-                    f"flex-1 min-w-[136px] p-3.5 rounded-2xl border {m['color']} {ring_cls} "
-                    "cursor-pointer transition-all hover:brightness-[0.99] items-center text-center"
-                )
-                .on("click", lambda _, mid=m["id"]: open_status_editor(mid))
-            ):
+            seen = st.what_viewer_sees(me, m)
+            mine = m["id"] == me
+            ring_cls = "ring-2 ring-[#4f6d58]" if view()["selected_member_id"] == m["id"] else ""
+            card_cls = (
+                "bg-[#ece8f4] border-[#c9bfe0]" if seen["card"] else m["color"]
+            )
+            with ui.card().mark(f"person-{m['id']}").classes(
+                f"flex-1 min-w-[136px] p-3.5 rounded-2xl border {card_cls} {ring_cls} "
+                f"{'cursor-pointer hover:brightness-[0.99] ' if mine else ''}transition-all items-center text-center"
+            ).on("click", lambda _, mid=m["id"]: open_status_editor(mid)):
                 with ui.row().classes("items-center justify-center gap-2"):
                     ui.label(m["avatar"]).classes("text-2xl leading-none")
                     ui.label(m["name"]).classes("font-serif-title font-semibold text-base text-[#2b2823]")
-                with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
-                    ui.label(m["icon"]).classes("text-lg leading-none")
-                    ui.label(m["status"]).classes("text-xs font-medium text-[#544e44]")
+                if seen["card"]:
+                    with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
+                        ui.label(seen["card"]["icon"]).classes("text-lg leading-none")
+                        ui.label(seen["card"]["title"]).classes("text-xs font-semibold text-[#3d3556]")
+                    ui.label(seen["card"]["note"]).classes("text-xs text-[#544e44] mt-1")
+                elif seen["status"]:
+                    with ui.row().classes("items-center justify-center gap-1.5 mt-1.5"):
+                        ui.label(seen["status"][0]).classes("text-lg leading-none")
+                        ui.label(seen["status"][1]).classes("text-xs font-medium text-[#544e44]")
+                    if seen["private_note"]:
+                        ui.label("Only you can see this").classes("text-[11px] text-[#7d7568] mt-0.5")
+                elif mine:
+                    ui.label("Tap to say how you are").classes("text-xs text-[#7d7568] mt-1.5")
 
 
 def render_status_editor(member_id: str) -> None:
     member = next((m for m in state["members"] if m["id"] == member_id), None)
-    if not member:
+    if not member or member_id != my_id():
         view()["selected_member_id"] = None
         return
 
@@ -666,10 +704,15 @@ def render_status_editor(member_id: str) -> None:
         with ui.row().classes("w-full items-center justify-between mb-4"):
             with ui.row().classes("items-center gap-2.5"):
                 ui.label(member["avatar"]).classes("text-3xl")
-                ui.label(f"How is {member['name']} feeling?").classes(
-                    "font-serif-title text-xl font-bold text-[#2b2823]"
-                )
+                ui.label("How are you feeling?").classes("font-serif-title text-xl font-bold text-[#2b2823]")
             ui.button("Done", on_click=lambda: open_status_editor(None)).props("flat rounded")
+
+        ui.label("Only you see this unless you choose to show it.").classes("text-xs text-[#6b645b] mb-2")
+        ui.switch(
+            "Show others",
+            value=bool(member.get("status_shared")),
+            on_change=lambda e: set_share_choice(e.value),
+        ).classes("mb-3")
 
         all_options = PRESET_STATUSES + member["custom_statuses"]
         with ui.grid().classes("w-full grid-cols-2 sm:grid-cols-3 gap-3 mb-4"):
@@ -680,22 +723,33 @@ def render_status_editor(member_id: str) -> None:
                     if is_current
                     else "p-4 rounded-xl items-center text-center bg-[#fcfaf5] border border-[#e5dec9] hover:bg-[#f2ece0] cursor-pointer transition-colors"
                 )
-                with (
-                    ui.card()
-                    .classes(btn_cls)
-                    .on("click", lambda _, m=member, o=opt: apply_status(m, o["icon"], o["label"]))
+                with ui.card().mark(f"preset-{opt['label']}").classes(btn_cls).on(
+                    "click", lambda _, o=opt: apply_status(o["icon"], o["label"])
                 ):
                     ui.label(opt["icon"]).classes("text-3xl")
                     ui.label(opt["label"]).classes("text-sm font-medium text-[#2b2823] mt-1.5")
 
         with ui.row().classes("w-full items-center gap-2 mt-2"):
-            custom_in = ui.input(placeholder="Or type your own status...").classes(
-                "flex-grow bg-[#efe9dc] rounded-xl"
-            )
-            custom_in.on("keydown.enter", lambda _, m=member, el=custom_in: add_custom_status(m, el))
-            ui.button("Save", on_click=lambda _, m=member, el=custom_in: add_custom_status(m, el)).props(
-                "unelevated rounded"
-            )
+            custom_in = ui.input(placeholder="Or type your own...").classes("flex-grow bg-[#efe9dc] rounded-xl")
+            custom_in.on("keydown.enter", lambda _, el=custom_in: add_custom_status(el))
+            ui.button("Save", on_click=lambda _, el=custom_in: add_custom_status(el)).props("unelevated rounded")
+
+        ui.separator().classes("my-5")
+        ui.label("Tell everyone what would help").classes("font-serif-title text-lg font-bold text-[#2b2823]")
+        ui.label("One tap. Everyone sees it until you take it down.").classes("text-xs text-[#6b645b] mb-3")
+        with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-2 gap-3"):
+            for c in st.SUPPORT_CARDS:
+                active = member.get("support") == c["id"]
+                with ui.card().mark(f"support-{c['id']}").classes(
+                    "p-4 rounded-xl cursor-pointer border "
+                    + ("bg-[#ece8f4] border-[#c9bfe0]" if active else "bg-[#f6f3fa] border-[#e0d9ee] hover:bg-[#ece8f4]")
+                ).on("click", lambda _, cid=c["id"]: raise_support_card(cid)):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label(c["icon"]).classes("text-2xl")
+                        ui.label(c["title"]).classes("text-sm font-semibold text-[#3d3556]")
+                    ui.label(c["note"]).classes("text-xs text-[#544e44] mt-1")
+        if member.get("support"):
+            ui.button("Take my card down", on_click=take_down_support_card).props("flat rounded").classes("mt-3")
 
 
 def render_announcement_board() -> None:

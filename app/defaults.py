@@ -10,6 +10,8 @@ DEFAULT_HOUSEHOLD_DATA = {
             "icon": "🌿",
             "status": "Calm / Steady",
             "custom_statuses": [],
+            "status_shared": False,
+            "support": None,
         },
         {
             "id": "m2",
@@ -19,6 +21,8 @@ DEFAULT_HOUSEHOLD_DATA = {
             "icon": "🌿",
             "status": "Calm / Steady",
             "custom_statuses": [],
+            "status_shared": False,
+            "support": None,
         },
         {
             "id": "m3",
@@ -28,6 +32,8 @@ DEFAULT_HOUSEHOLD_DATA = {
             "icon": "⚡",
             "status": "High Energy",
             "custom_statuses": [],
+            "status_shared": False,
+            "support": None,
         },
         {
             "id": "m4",
@@ -37,6 +43,8 @@ DEFAULT_HOUSEHOLD_DATA = {
             "icon": "😊",
             "status": "Happy / Sillies",
             "custom_statuses": [],
+            "status_shared": False,
+            "support": None,
         },
     ],
     "announcements": [
