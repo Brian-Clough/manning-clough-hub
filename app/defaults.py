@@ -129,4 +129,5 @@ DEFAULT_HOUSEHOLD_DATA = {
     ],
     "credentials": {},
     "routines": {},
+    "meal_prefs": {"votes": {}, "safe": {}},
 }
