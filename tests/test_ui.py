@@ -143,6 +143,41 @@ async def test_ticking_a_step_and_setting_it_aside_for_today(user: User):
     await user.should_not_see("overdue")
 
 
+async def open_meals(user: User) -> None:
+    await go(user, "Items", "Meals & Groceries")
+    await user.should_see("Meal Cards")
+
+
+async def test_a_veto_blocks_the_week_and_is_counted_not_named(user: User, create_user: Callable[[], User]):
+    other = create_user()
+    await join(user)  # Amy
+    await join(other, "Brian")
+    await open_meals(user)
+    await open_meals(other)
+
+    user.find(marker="vote-no-Tacos").click()
+    await other.should_see("1 person can't do this one")
+    await other.should_not_see("Amy can't")
+
+    other.find(marker="week-Tacos").click()
+    await other.should_see("Pick a few meal cards below")  # still nothing in the week
+
+    user.find(marker="vote-no-Tacos").click()  # Amy lifts it
+    await other.should_not_see("1 person can't do this one")
+    other.find(marker="week-Tacos").click()
+    await other.should_see("In Week")
+
+
+async def test_safe_foods_are_named_so_the_cook_knows(user: User, create_user: Callable[[], User]):
+    other = create_user()
+    await join(user)
+    await join(other, "Brian")
+    await open_meals(user)
+    await open_meals(other)
+    user.find(marker="safe-Tacos").click()
+    await other.should_see("safe for Amy")
+
+
 async def test_status_is_private_until_shared_and_only_you_can_change_yours(user: User, create_user: Callable[[], User]):
     other = create_user()
     await join(user)  # Amy

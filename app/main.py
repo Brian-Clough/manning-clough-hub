@@ -6,6 +6,7 @@ from nicegui import app, run, ui
 from calendar_sync import fetch_upcoming_events
 import config
 from signin import render_signin, signed_in_member_id, sign_out
+import mealprefs as mp
 import routines as rt
 import status as st
 from backup import backup_database
@@ -71,6 +72,7 @@ state = {
     "calendar_events": load_section("calendar_events"),
     "meals": load_section("meals"),
     "weekly_meals": load_section("weekly_meals"),
+    "meal_prefs": load_section("meal_prefs"),
     "groceries": load_section("groceries"),
     "on_hand": load_section("on_hand"),
     "todos": load_section("todos"),
@@ -463,9 +465,55 @@ def toggle_weekly_meal(meal_name: str) -> None:
             state["groceries"] = updated_groceries
             persist("groceries")
     else:
+        allowed, reason = mp.can_add_to_week(state["meal_prefs"], meal_name)
+        if not allowed:
+            ui.notify(reason, type="info")
+            return
         state["weekly_meals"].append(meal_name)
     persist("weekly_meals")
     refresh_view()
+
+
+def vote_on_meal(meal_name: str, vote: str) -> None:
+    mp.cast(state["meal_prefs"], meal_name, my_id(), vote)
+    persist("meal_prefs")
+    refresh_view()
+
+
+def toggle_my_safe_food(meal_name: str) -> None:
+    mp.toggle_safe(state["meal_prefs"], meal_name, my_id())
+    persist("meal_prefs")
+    refresh_view()
+
+
+def render_meal_say(meal: dict) -> None:
+    """Everyone's say on a meal: their own buttons, and a count of what the household thinks."""
+    name = meal["name"]
+    prefs = state["meal_prefs"]
+    mine = mp.my_vote(prefs, name, my_id())
+    t = mp.tally(prefs, name)
+    with ui.row().classes("w-full items-center gap-1 flex-wrap mt-2"):
+        for vote, label in (("yes", "👍 Yes please"), ("fine", "🙂 Fine"), ("no", "✋ Can't do this one")):
+            ui.button(label, on_click=lambda _, n=name, v=vote: vote_on_meal(n, v)).props(
+                ("unelevated" if mine == vote else "outline") + " dense size=sm rounded"
+            ).mark(f"vote-{vote}-{name.replace(' ', '_')}")
+        safe = mp.is_safe_for(prefs, name, my_id())
+        ui.button(
+            "⭐ Safe for me" if safe else "☆ Safe for me",
+            on_click=lambda _, n=name: toggle_my_safe_food(n),
+        ).props(("unelevated" if safe else "flat") + " dense size=sm rounded").mark(f"safe-{name.replace(' ', '_')}")
+    bits = []
+    if t["yes"]:
+        bits.append(f"{t['yes']} yes")
+    if t["fine"]:
+        bits.append(f"{t['fine']} fine")
+    if t["no"]:
+        bits.append("1 person can't do this one" if t["no"] == 1 else f"{t['no']} people can't do this one")
+    if t["safe_for"]:
+        names = [m["name"] for m in state["members"] if m["id"] in t["safe_for"]]
+        bits.append("⭐ safe for " + ", ".join(names))
+    if bits:
+        ui.label(" · ".join(bits)).classes("text-xs text-[#6b645b]")
 
 
 def clear_weekly_meals(move_to_check: bool = False) -> None:
@@ -1000,6 +1048,14 @@ def render_items_view() -> None:
                         "text-sm text-[#5c5549]"
                     )
                 else:
+                    gaps = mp.without_a_safe_option(
+                        state["meal_prefs"], state["weekly_meals"], [m["id"] for m in state["members"]]
+                    )
+                    if gaps:
+                        names = [m["name"] for m in state["members"] if m["id"] in gaps]
+                        ui.label(
+                            "No safe food for " + ", ".join(names) + " in this week yet. A safe food or a simple side would help."
+                        ).classes("text-xs text-[#5c5549] mb-2")
                     meal_lookup = {m["name"]: m for m in state["meals"]}
                     with ui.row().classes("gap-2 flex-wrap"):
                         for name in state["weekly_meals"]:
@@ -1055,11 +1111,12 @@ def render_items_view() -> None:
                                     "unelevated dense size=sm rounded"
                                     if in_week
                                     else "outline dense size=sm rounded"
-                                )
+                                ).mark(f"week-{meal['name'].replace(' ', '_')}")
                                 ui.button(
                                     "+ Groceries",
                                     on_click=lambda _, m=meal: add_meal_ingredients(m),
                                 ).props("flat dense size=sm rounded")
+                        render_meal_say(meal)
 
             with ui.grid().classes("w-full grid-cols-1 sm:grid-cols-3 gap-2 mb-2.5"):
                 m_name = ui.input(placeholder="New meal name...").classes(
