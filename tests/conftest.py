@@ -1,4 +1,8 @@
+import os
+
 import pytest
+
+os.environ.setdefault("HUB_BACKUPS", "off")  # the backup job is tested directly, not at app start
 
 pytest_plugins = ["nicegui.testing.user_plugin"]
 

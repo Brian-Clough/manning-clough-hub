@@ -25,6 +25,7 @@ All optional. Set as environment variables (on the host, as "secrets" or "env").
 | `HUB_PORT` | Port to serve on. | `8080` |
 | `HUB_STORAGE_SECRET` | Signs the cookie that keeps a device signed in. If unset, one is generated once and kept in the database. | generated |
 | `HUB_BACKUP_DIR` | Where nightly database copies go. | `backups/` next to the database |
+| `HUB_BACKUPS` | Set to `off` to stop automatic backups (the tests do this). | `on` |
 | `HUB_BACKUP_KEEP` | How many copies to keep. | `14` |
 | `CALENDAR_FEEDS` | Calendars to show, as JSON: `[{"owner":"Amy","url":"https://.../basic.ics"}]`. Treat the URLs like passwords. | none |
 | `CALENDAR_ICS_URL` | One shared calendar link (older setting). | none |

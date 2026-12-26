@@ -128,4 +128,5 @@ DEFAULT_HOUSEHOLD_DATA = {
         }
     ],
     "credentials": {},
+    "routines": {},
 }

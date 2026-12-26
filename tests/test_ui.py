@@ -109,3 +109,35 @@ async def test_health_check_answers_without_signing_in(user: User):
     response = await user.http_client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"ok": True}
+
+
+async def test_you_only_see_your_own_routines_and_your_changes_stay_yours(user: User, create_user: Callable[[], User]):
+    other = create_user()
+    await join(user)  # Amy
+    await join(other, "Brian")
+    await go(user, "Schedules", "Your routines")
+    await user.should_see("Brush Teeth")
+    # nobody else's name or a "who is checking off" picker is on the screen
+    await user.should_not_see("Who is checking off?")
+
+    # Amy renames a step in her own routine
+    await go(user, "Make it mine", "Change the words")
+    user.find(kind=ui.input, content="Brush Teeth").type(" now?").trigger("blur")
+    await go(user, "Done making changes", "Make it mine")
+    await user.should_see("Brush Teeth now?")
+
+    # Brian's copy is unchanged
+    await go(other, "Schedules", "Your routines")
+    await other.should_see("Brush Teeth")
+    await other.should_not_see("Brush Teeth now?")
+
+
+async def test_ticking_a_step_and_setting_it_aside_for_today(user: User):
+    await join(user)
+    await go(user, "Schedules", "Your routines")
+    await user.should_see("When you're ready")
+    user.find(marker="step-2").click()
+    await user.should_see("Done")
+    user.find(kind=ui.button, content="Not today").click()
+    await user.should_see("Not today, that's okay")
+    await user.should_not_see("overdue")
